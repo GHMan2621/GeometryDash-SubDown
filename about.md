@@ -15,8 +15,10 @@ Integrates all 6 official spin-off levels from **Geometry Dash Meltdown** and **
 4. **Airborne Robots** (5★ Hard) — *Meltdown*
 5. **Nock Em** (6★ Hard) — *SubZero*
 6. **Power Trip** (8★ Harder) — *SubZero*
-
 ## Credits
 - **Mod Developer:** GHMan2621(Me)
 - **Original Levels & Game:** RobTop Games
 - **Soundtracks:** F-777, MDK, Bossfight, and Boom Kitty
+
+## Notes
+- I have made this mod exclusively for Android 64-bit. I could make it accessible to Android 32 bit, iOS(experimental), Windows, macOS and Linux.
