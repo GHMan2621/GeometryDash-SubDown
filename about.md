@@ -6,7 +6,7 @@ Integrates all 6 official spin-off levels from **Geometry Dash Meltdown** and **
 - **Chronological Star Order:** Levels are slotted seamlessly alongside vanilla main levels by difficulty and star count (from *The Seven Seas* at 1★ up to *Power Trip* at 8★).
 - **18 Extra Secret Coins:** Collect all 3 secret coins in each of the 6 integrated levels.
 - **Full Offline Audio & Practice Support:** Includes built-in soundtracks and native Practice Mode support without needing external NONG swaps.
-- **Extra Cubes:** You can obtain the Meltdown and SubZero cubes you see on the app logo by just beating all 3 levels from their respective games.
+- **Extra Cubes:** You can obtain the **Meltdown** and **SubZero** cubes you see on the app logo by just beating all 3 levels from their respective games.
 
 ## Included Levels
 1. **The Seven Seas** (1★ Easy) — *Meltdown*
