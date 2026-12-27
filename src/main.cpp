@@ -24,12 +24,12 @@ struct SubDownLevelInfo {
 };
 
 static const std::vector<SubDownLevelInfo> SUBDOWN_LEVELS = {
-    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  101, 1 }, // After Stereo Madness (1)
-    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    102, 2 }, // After Back on Track (2)
-    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     103, 4 }, // After Dry Out (4)
-    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 104, 5 }, // After Base After Base (5)
-    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         105, 6 }, // After Can't Let Go (6)
-    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 8 }  // After Time Machine (8)
+    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  101, 1 },
+    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    102, 2 },
+    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     103, 4 },
+    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 104, 5 },
+    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         105, 6 },
+    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 8 }
 };
 
 const SubDownLevelInfo* getSubDownInfoByID(int id) {
@@ -46,14 +46,12 @@ const SubDownLevelInfo* getSubDownInfoByTrack(int trackID) {
     return nullptr;
 }
 
-// Decompresses raw gzip/zlib bytes into a string
 std::string decompressGzip(const std::vector<uint8_t>& compressed) {
     if (compressed.empty()) return "";
     z_stream strm{};
     strm.next_in = const_cast<Bytef*>(compressed.data());
     strm.avail_in = static_cast<uInt>(compressed.size());
 
-    // 16 + MAX_WBITS enables automatic gzip header decoding
     if (inflateInit2(&strm, 16 + MAX_WBITS) != Z_OK) return "";
 
     std::string out;
@@ -74,12 +72,11 @@ std::string decompressGzip(const std::vector<uint8_t>& compressed) {
     return out;
 }
 
-// Extracts the <k>k4</k><s>...</s> level data string from a .gdlvl file
 std::string loadLevelStringFromGdlvl(const std::string& filename) {
     auto path = Mod::get()->getResourcesDir() / filename;
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(path.string(), std::ios::binary);
     if (!file.is_open()) {
-        log::error("SubDown: Could not open {}", path);
+        log::error("SubDown: Could not open {}", path.string());
         return "";
     }
 
@@ -87,12 +84,10 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
     ss << file.rdbuf();
     std::string raw = ss.str();
 
-    // Trim whitespace
     while (!raw.empty() && (raw.back() == '\n' || raw.back() == '\r' || raw.back() == ' ')) {
         raw.pop_back();
     }
 
-    // If raw isn't already plain XML, decode Base64Url and gunzip
     std::string xml = raw;
     if (raw.find("<plist") == std::string::npos && raw.find("<d>") == std::string::npos) {
         auto decoded = base64::decode(raw, base64::Base64Variant::Url);
@@ -102,7 +97,6 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
         }
     }
 
-    // Locate <k>k4</k><s>LEVEL_STRING</s>
     size_t k4Pos = xml.find("<k>k4</k>");
     if (k4Pos == std::string::npos) return "";
     size_t sStart = xml.find("<s>", k4Pos);
@@ -111,7 +105,6 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
 
     std::string levelData = xml.substr(sStart + 3, sEnd - (sStart + 3));
 
-    // Convert User Coins (ID 1329) to Official Secret Coins (ID 142) if needed
     size_t pos = 0;
     while ((pos = levelData.find(",1329,", pos)) != std::string::npos) {
         levelData.replace(pos, 6, ",142,");
@@ -122,7 +115,7 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
 }
 
 class $modify(SubDownLevelTools, LevelTools) {
-    static gd::string getAudioFileName(int trackID) {
+    static geode::gd::string getAudioFileName(int trackID) {
         if (auto* info = getSubDownInfoByTrack(trackID)) {
             auto fullPath = Mod::get()->getResourcesDir() / info->mp3File;
             return fullPath.string();
@@ -130,14 +123,14 @@ class $modify(SubDownLevelTools, LevelTools) {
         return LevelTools::getAudioFileName(trackID);
     }
 
-    static gd::string getAudioTitle(int trackID) {
+    static geode::gd::string getAudioTitle(int trackID) {
         if (auto* info = getSubDownInfoByTrack(trackID)) {
             return info->name;
         }
         return LevelTools::getAudioTitle(trackID);
     }
 
-    static gd::string nameForArtist(int artistID) {
+    static geode::gd::string nameForArtist(int artistID) {
         if (artistID == 101 || artistID == 102 || artistID == 104) return "F-777";
         if (artistID == 103) return "MDK";
         if (artistID == 105) return "Bossfight";
@@ -160,10 +153,9 @@ class $modify(SubDownLevelManager, GameLevelManager) {
             level->m_stars = info->stars;
             level->m_difficulty = info->difficulty;
             level->m_audioTrack = info->audioTrackID;
-            level->m_levelType = GJLevelType::Local;
+            level->m_levelType = GJLevelType::Main;
             level->m_coins = 3;
 
-            // Restore saved progress from Geode mod storage
             auto mod = Mod::get();
             level->m_normalPercent = mod->getSavedValue<int>(fmt::format("normal_{}", levelID), 0);
             level->m_practicePercent = mod->getSavedValue<int>(fmt::format("practice_{}", levelID), 0);
@@ -198,7 +190,6 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
         auto* glm = GameLevelManager::sharedState();
         auto* list = m_scrollLayer->m_dynamicObjects;
 
-        // Build a fresh ordered list inserting SubDown levels right after their target vanilla levels
         CCArray* newOrder = CCArray::create();
         for (auto* obj : CCArrayExt<CCObject*>(list)) {
             newOrder->addObject(obj);
@@ -217,7 +208,6 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
         list->removeAllObjects();
         list->addObjectsFromArray(newOrder);
 
-        // Refresh the BoomScrollLayer pages so the new levels appear immediately
         m_scrollLayer->updatePages();
         m_scrollLayer->moveToPage(page);
 
