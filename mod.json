@@ -1,0 +1,17 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"android": "2.2091"
+	},
+	"id": "ghman2621.subdown",
+	"name": "Geometry Dash SubDown",
+	"version": "v1.0.0",
+	"developer": "GHMan2621",
+	"description": "Integrates all 6 levels from Geometry Dash Meltdown and SubZero into the main level carousel in chronological star order.",
+	"resources": {
+		"files": [
+			"resources/*.gdlvl",
+			"resources/*.mp3"
+		]
+	}
+}
