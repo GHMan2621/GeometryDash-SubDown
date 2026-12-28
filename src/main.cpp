@@ -115,7 +115,7 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
 }
 
 class $modify(SubDownLevelTools, LevelTools) {
-    static geode::gd::string getAudioFileName(int trackID) {
+    static std::string getAudioFileName(int trackID) {
         if (auto* info = getSubDownInfoByTrack(trackID)) {
             auto fullPath = Mod::get()->getResourcesDir() / info->mp3File;
             return fullPath.string();
@@ -123,14 +123,14 @@ class $modify(SubDownLevelTools, LevelTools) {
         return LevelTools::getAudioFileName(trackID);
     }
 
-    static geode::gd::string getAudioTitle(int trackID) {
+    static std::string getAudioTitle(int trackID) {
         if (auto* info = getSubDownInfoByTrack(trackID)) {
             return info->name;
         }
         return LevelTools::getAudioTitle(trackID);
     }
 
-    static geode::gd::string nameForArtist(int artistID) {
+    static std::string nameForArtist(int artistID) {
         if (artistID == 101 || artistID == 102 || artistID == 104) return "F-777";
         if (artistID == 103) return "MDK";
         if (artistID == 105) return "Bossfight";
