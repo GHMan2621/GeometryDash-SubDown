@@ -32,6 +32,8 @@ static const std::vector<SubDownLevelInfo> SUBDOWN_LEVELS = {
     { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 8 }
 };
 
+static int s_lastPlayedLevelID = 0;
+
 const SubDownLevelInfo* getSubDownInfoByID(int id) {
     for (const auto& info : SUBDOWN_LEVELS) {
         if (info.levelID == id) return &info;
@@ -238,9 +240,55 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
         list->addObjectsFromArray(newOrder);
 
         m_scrollLayer->updatePages();
-        m_scrollLayer->moveToPage(page);
+
+        // Fix 1: Return to the exact carousel page of the level you just exited
+        int targetPage = page;
+        if (s_lastPlayedLevelID > 0) {
+            int idx = 0;
+            for (auto* obj : CCArrayExt<CCObject*>(list)) {
+                if (auto* lvl = typeinfo_cast<GJGameLevel*>(obj)) {
+                    if (lvl->m_levelID.value() == s_lastPlayedLevelID) {
+                        targetPage = idx;
+                        break;
+                    }
+                }
+                idx++;
+            }
+            s_lastPlayedLevelID = 0;
+        }
+        m_scrollLayer->moveToPage(targetPage);
 
         return true;
+    }
+
+    // Fix 2: Map each page index to its true level ID so vanilla and SubDown background colors stay accurate
+    ccColor3B colorForPage(int page) {
+        if (m_scrollLayer && m_scrollLayer->m_dynamicObjects) {
+            auto* list = m_scrollLayer->m_dynamicObjects;
+            int count = static_cast<int>(list->count());
+            if (count > 0) {
+                int wrapped = ((page % count) + count) % count;
+                if (auto* lvl = typeinfo_cast<GJGameLevel*>(list->objectAtIndex(wrapped))) {
+                    int id = lvl->m_levelID.value();
+                    switch (id) {
+                        // SubDown custom signature colors
+                        case 1001: return { 215, 45,  25  }; // The Seven Seas (Molten Magma Red)
+                        case 1002: return { 235, 115, 20  }; // Viking Arena (Blazing Amber Orange)
+                        case 1003: return { 0,   165, 235 }; // Press Start (SubZero Glacier Cyan)
+                        case 1004: return { 195, 30,  65  }; // Airborne Robots (Crimson Lava)
+                        case 1005: return { 25,  110, 225 }; // Nock Em (Deep Frost Blue)
+                        case 1006: return { 70,  65,  215 }; // Power Trip (Electric Indigo Ice)
+                        default:
+                            // Map vanilla level ID (1..22) back to its original vanilla page index (0..21)
+                            if (id >= 1 && id <= 22) {
+                                return LevelSelectLayer::colorForPage(id - 1);
+                            }
+                            break;
+                    }
+                }
+            }
+        }
+        return LevelSelectLayer::colorForPage(page);
     }
 };
 
@@ -248,6 +296,7 @@ class $modify(SubDownPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool dontCreateObjects) {
         if (level) {
             int id = level->m_levelID.value();
+            s_lastPlayedLevelID = id;
             if (getSubDownInfoByID(id) && level->m_levelString.empty()) {
                 level->m_levelString = getCachedLevelString(id);
             }
