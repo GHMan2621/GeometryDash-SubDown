@@ -1,5 +1,6 @@
 # v1.1.0
-- I did some bugfixing for 2 bugs
+ **I did some bugfixing for 2 bugs :**
+ 
 - I made it so that when you exit any main level, it doesn't teleport you to a random main level.
 - The background colors for the main levels altered so I fixed that.
 
