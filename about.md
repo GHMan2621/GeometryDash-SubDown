@@ -18,7 +18,7 @@ Integrates all 6 official spin-off levels from **Geometry Dash Meltdown** and **
 ## Credits
 - **Mod Developer:** GHMan2621(Me)
 - **Original Levels & Game:** RobTop Games
-- **Soundtracks:** F-777, MDK, Bossfight, and Boom Kitty
+- **Soundtracks:** F-777, MDK, Bossfight and Boom Kitty
 
 ## Notes
 - I have made this mod exclusively for Android 64-bit. I could make it accessible to Android 32 bit, iOS(experimental), Windows, macOS and Linux in **a future update**.
