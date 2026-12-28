@@ -3,6 +3,7 @@
 #include <Geode/modify/LevelSelectLayer.hpp>
 #include <Geode/modify/LevelTools.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/utils/base64.hpp>
 #include <zlib.h>
 #include <fstream>
@@ -51,7 +52,6 @@ std::string decompressGzip(const std::vector<uint8_t>& compressed) {
     strm.next_in = const_cast<Bytef*>(compressed.data());
     strm.avail_in = static_cast<uInt>(compressed.size());
 
-    // 47 = 32 (auto-detect gzip or zlib header) + 15 (max window bits)
     if (inflateInit2(&strm, 47) != Z_OK) return "";
 
     std::string out;
@@ -81,7 +81,6 @@ std::string extractK4FromXml(const std::string& xml) {
 
     std::string levelData = xml.substr(sStart + 3, sEnd - (sStart + 3));
 
-    // Convert User Coins (1329) to Official Secret Coins (142)
     size_t pos = 0;
     while ((pos = levelData.find(",1329,", pos)) != std::string::npos) {
         levelData.replace(pos, 6, ",142,");
@@ -103,21 +102,18 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
     std::vector<uint8_t> bytes(size);
     if (!file.read(reinterpret_cast<char*>(bytes.data()), size)) return "";
 
-    // Case 1: Raw binary gzip/zlib
     std::string xml = decompressGzip(bytes);
     if (!xml.empty()) {
         std::string k4 = extractK4FromXml(xml);
         if (!k4.empty()) return k4;
     }
 
-    // Case 2: Plain XML text
     std::string rawText(bytes.begin(), bytes.end());
     if (rawText.find("<k>k4</k>") != std::string::npos) {
         std::string k4 = extractK4FromXml(rawText);
         if (!k4.empty()) return k4;
     }
 
-    // Case 3: Base64Url with '=' padding (like H4sI...==)
     std::string cleanB64;
     cleanB64.reserve(rawText.size());
     for (char c : rawText) {
