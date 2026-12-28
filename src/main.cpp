@@ -245,15 +245,18 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
 };
 
 class $modify(SubDownPlayLayer, PlayLayer) {
-            bool init(GJGameLevel* level, bool dontCreateObjects) {
-    if (level) {
-        int id = level->m_levelID.value();
-        if (getSubDownInfoByID(id) && level->m_levelString.empty()) {
-            level->m_levelString = getCachedLevelString(id);
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (level) {
+            int id = level->m_levelID.value();
+            if (getSubDownInfoByID(id) && level->m_levelString.empty()) {
+                level->m_levelString = getCachedLevelString(id);
+            }
         }
+        return PlayLayer::init(level, dontCreateObjects);
     }
-    return PlayLayer::init(level, dontCreateObjects);
-}
+
+    void startMusic() {
+        if (m_level) {
             int id = m_level->m_levelID.value();
             if (auto* info = getSubDownInfoByID(id)) {
                 auto fullPath = (Mod::get()->getResourcesDir() / info->mp3File).string();
