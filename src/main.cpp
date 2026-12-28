@@ -245,9 +245,6 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
 };
 
 class $modify(SubDownPlayLayer, PlayLayer) {
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
-        if (level) {
-            int id = level->m_levelID.value();
             bool init(GJGameLevel* level, bool dontCreateObjects) {
     if (level) {
         int id = level->m_levelID.value();
