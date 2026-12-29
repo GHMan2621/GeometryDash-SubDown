@@ -5,7 +5,7 @@
 	},
 	"id": "ghman2621.subdown",
 	"name": "Geometry Dash SubDown",
-	"version": "v1.0.0",
+	"version": "v1.1.0",
 	"developer": "GHMan2621",
 	"description": "Integrates all 6 levels from Geometry Dash Meltdown and SubZero into the main level carousel in chronological star order.",
 	"resources": {
@@ -13,5 +13,25 @@
 			"resources/*.gdlvl",
 			"resources/*.mp3"
 		]
+	},
+	"settings": {
+		"chronological-order": {
+			"name": "Chronological Star Order",
+			"description": "Slot Meltdown & SubZero levels alongside vanilla levels by star count (ON) or group them after Dash (OFF).",
+			"type": "bool",
+			"default": true
+		},
+		"practice-music-sync": {
+			"name": "Practice Mode Music Sync",
+			"description": "Play the official Meltdown & SubZero soundtracks during Practice Mode.",
+			"type": "bool",
+			"default": true
+		},
+		"completion-rewards": {
+			"name": "Completion Reward Popups",
+			"description": "Grant bonus Mana Orbs and Diamonds when beating SubDown levels or collecting all 18 coins.",
+			"type": "bool",
+			"default": true
+		}
 	}
 }
