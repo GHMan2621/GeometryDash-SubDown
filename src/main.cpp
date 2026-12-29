@@ -5,6 +5,7 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
+#include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/utils/base64.hpp>
 #include <zlib.h>
 #include <fstream>
@@ -35,6 +36,7 @@ static const std::vector<SubDownLevelInfo> SUBDOWN_LEVELS = {
 };
 
 static int s_lastPlayedLevelID = 0;
+static bool s_runCoinsCollected[4] = { false, false, false, false };
 
 const SubDownLevelInfo* getSubDownInfoByID(int id) {
     for (const auto& info : SUBDOWN_LEVELS) {
@@ -51,7 +53,6 @@ const SubDownLevelInfo* getSubDownInfoByTrack(int trackID) {
 }
 
 bool isSubDownCoinKey(const std::string& key, int& outLevelID, int& outCoinIndex) {
-    // Keys for main-level secret coins look like "1001_1", "1001_2", "1001_3"
     size_t underscore = key.find('_');
     if (underscore == std::string::npos) return false;
     std::string idPart = key.substr(0, underscore);
@@ -187,16 +188,21 @@ std::string getCachedLevelString(int levelID) {
 }
 
 class $modify(SubDownStatsManager, GameStatsManager) {
-    void collectSecretCoin(char const* key) {
-        if (key) {
-            int lvlID = 0, coinIdx = 0;
-            if (isSubDownCoinKey(key, lvlID, coinIdx)) {
-                Mod::get()->setSavedValue(fmt::format("coin_{}_{}", lvlID, coinIdx), true);
-                log::info("SubDown: Collected Secret Coin {} for level {}", coinIdx, lvlID);
-                return;
-            }
+    void collectUniqueItem(gd::string key, int value) {
+        int lvlID = 0, coinIdx = 0;
+        if (isSubDownCoinKey(key, lvlID, coinIdx)) {
+            Mod::get()->setSavedValue(fmt::format("coin_{}_{}", lvlID, coinIdx), true);
+            return;
         }
-        GameStatsManager::collectSecretCoin(key);
+        GameStatsManager::collectUniqueItem(key, value);
+    }
+
+    bool hasUniqueItem(gd::string key) {
+        int lvlID = 0, coinIdx = 0;
+        if (isSubDownCoinKey(key, lvlID, coinIdx)) {
+            return Mod::get()->getSavedValue<bool>(fmt::format("coin_{}_{}", lvlID, coinIdx), false);
+        }
+        return GameStatsManager::hasUniqueItem(key);
     }
 
     bool hasSecretCoin(char const* key) {
@@ -211,7 +217,6 @@ class $modify(SubDownStatsManager, GameStatsManager) {
 
     int getStat(char const* key) {
         int val = GameStatsManager::getStat(key);
-        // Stat "8" is the player's total Secret Coins count
         if (key && std::string(key) == "8") {
             return val + getTotalCollectedSubDownCoins();
         }
@@ -353,6 +358,10 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
 
 class $modify(SubDownPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool dontCreateObjects) {
+        s_runCoinsCollected[1] = false;
+        s_runCoinsCollected[2] = false;
+        s_runCoinsCollected[3] = false;
+
         if (level) {
             int id = level->m_levelID.value();
             s_lastPlayedLevelID = id;
@@ -361,6 +370,25 @@ class $modify(SubDownPlayLayer, PlayLayer) {
             }
         }
         return PlayLayer::init(level, dontCreateObjects);
+    }
+
+    void pickupItem(EffectGameObject* obj) {
+        PlayLayer::pickupItem(obj);
+        if (!m_level || !obj || m_isPracticeMode) return;
+        int id = m_level->m_levelID.value();
+        if (getSubDownInfoByID(id) && obj->m_objectID == 142) {
+            int coinNum = obj->m_secretCoinID;
+            if (coinNum >= 1 && coinNum <= 3) {
+                s_runCoinsCollected[coinNum] = true;
+            }
+        }
+    }
+
+    void resetLevel() {
+        s_runCoinsCollected[1] = false;
+        s_runCoinsCollected[2] = false;
+        s_runCoinsCollected[3] = false;
+        PlayLayer::resetLevel();
     }
 
     void startMusic() {
@@ -385,6 +413,11 @@ class $modify(SubDownPlayLayer, PlayLayer) {
             auto mod = Mod::get();
             if (!m_isPracticeMode) {
                 mod->setSavedValue(fmt::format("normal_{}", id), 100);
+                for (int c = 1; c <= 3; ++c) {
+                    if (s_runCoinsCollected[c]) {
+                        mod->setSavedValue(fmt::format("coin_{}_{}", id, c), true);
+                    }
+                }
             } else {
                 mod->setSavedValue(fmt::format("practice_{}", id), 100);
             }
