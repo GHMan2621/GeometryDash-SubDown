@@ -4,6 +4,7 @@
 #include <Geode/modify/LevelTools.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
+#include <Geode/modify/GameStatsManager.hpp>
 #include <Geode/utils/base64.hpp>
 #include <zlib.h>
 #include <fstream>
@@ -21,15 +22,16 @@ struct SubDownLevelInfo {
     std::string mp3File;
     int audioTrackID;
     int insertAfterVanillaID;
+    ccColor3B bgColor;
 };
 
 static const std::vector<SubDownLevelInfo> SUBDOWN_LEVELS = {
-    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  101, 1 },
-    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    102, 2 },
-    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     103, 4 },
-    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 104, 5 },
-    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         105, 6 },
-    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 8 }
+    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  101, 1, { 180, 35, 25 } },
+    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    102, 2, { 210, 75, 20 } },
+    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     103, 4, { 0, 145, 215 } },
+    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 104, 5, { 225, 110, 15 } },
+    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         105, 6, { 15, 95, 200 } },
+    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 8, { 45, 50, 185 } }
 };
 
 static int s_lastPlayedLevelID = 0;
@@ -46,6 +48,37 @@ const SubDownLevelInfo* getSubDownInfoByTrack(int trackID) {
         if (info.audioTrackID == trackID) return &info;
     }
     return nullptr;
+}
+
+bool isSubDownCoinKey(const std::string& key, int& outLevelID, int& outCoinIndex) {
+    // Keys for main-level secret coins look like "1001_1", "1001_2", "1001_3"
+    size_t underscore = key.find('_');
+    if (underscore == std::string::npos) return false;
+    std::string idPart = key.substr(0, underscore);
+    std::string coinPart = key.substr(underscore + 1);
+    if (idPart.size() != 4 || coinPart.size() != 1) return false;
+    if (idPart[0] != '1' || idPart[1] != '0' || idPart[2] != '0') return false;
+    int lvl = idPart[3] - '0';
+    int coin = coinPart[0] - '0';
+    if (lvl >= 1 && lvl <= 6 && coin >= 1 && coin <= 3) {
+        outLevelID = 1000 + lvl;
+        outCoinIndex = coin;
+        return true;
+    }
+    return false;
+}
+
+int getTotalCollectedSubDownCoins() {
+    auto mod = Mod::get();
+    int total = 0;
+    for (const auto& info : SUBDOWN_LEVELS) {
+        for (int c = 1; c <= 3; ++c) {
+            if (mod->getSavedValue<bool>(fmt::format("coin_{}_{}", info.levelID, c), false)) {
+                total++;
+            }
+        }
+    }
+    return total;
 }
 
 std::string decompressGzip(const std::vector<uint8_t>& compressed) {
@@ -83,6 +116,7 @@ std::string extractK4FromXml(const std::string& xml) {
 
     std::string levelData = xml.substr(sStart + 3, sEnd - (sStart + 3));
 
+    // Convert User Coins (ID 1329) to Official Secret Coins (ID 142)
     size_t pos = 0;
     while ((pos = levelData.find(",1329,", pos)) != std::string::npos) {
         levelData.replace(pos, 6, ",142,");
@@ -116,19 +150,19 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
         if (!k4.empty()) return k4;
     }
 
-    std::string cleanB64;
-    cleanB64.reserve(rawText.size());
-    for (char c : rawText) {
-        if (c == '\n' || c == '\r' || c == ' ' || c == '\t' || c == '=') continue;
-        if (c == '-') cleanB64.push_back('+');
-        else if (c == '_') cleanB64.push_back('/');
-        else cleanB64.push_back(c);
-    }
-    while (cleanB64.size() % 4 != 0) {
-        cleanB64.push_back('=');
+    while (!rawText.empty() && (
+        rawText.back() == '\n' || rawText.back() == '\r' ||
+        rawText.back() == ' '  || rawText.back() == '='
+    )) {
+        rawText.pop_back();
     }
 
-    auto decoded = base64::decode(cleanB64, base64::Base64Variant::Normal);
+    for (char& ch : rawText) {
+        if (ch == '+') ch = '-';
+        else if (ch == '/') ch = '_';
+    }
+
+    auto decoded = base64::decode(rawText, base64::Base64Variant::Url);
     if (decoded.isOk()) {
         std::string unzipped = decompressGzip(decoded.unwrap());
         std::string k4 = extractK4FromXml(unzipped);
@@ -138,7 +172,7 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
         }
     }
 
-    log::error("SubDown: Failed to parse level string from {}", filename);
+    log::error("SubDown: Failed to decode {}", filename);
     return "";
 }
 
@@ -151,6 +185,39 @@ std::string getCachedLevelString(int levelID) {
     }
     return cache[levelID];
 }
+
+class $modify(SubDownStatsManager, GameStatsManager) {
+    void collectSecretCoin(char const* key) {
+        if (key) {
+            int lvlID = 0, coinIdx = 0;
+            if (isSubDownCoinKey(key, lvlID, coinIdx)) {
+                Mod::get()->setSavedValue(fmt::format("coin_{}_{}", lvlID, coinIdx), true);
+                log::info("SubDown: Collected Secret Coin {} for level {}", coinIdx, lvlID);
+                return;
+            }
+        }
+        GameStatsManager::collectSecretCoin(key);
+    }
+
+    bool hasSecretCoin(char const* key) {
+        if (key) {
+            int lvlID = 0, coinIdx = 0;
+            if (isSubDownCoinKey(key, lvlID, coinIdx)) {
+                return Mod::get()->getSavedValue<bool>(fmt::format("coin_{}_{}", lvlID, coinIdx), false);
+            }
+        }
+        return GameStatsManager::hasSecretCoin(key);
+    }
+
+    int getStat(char const* key) {
+        int val = GameStatsManager::getStat(key);
+        // Stat "8" is the player's total Secret Coins count
+        if (key && std::string(key) == "8") {
+            return val + getTotalCollectedSubDownCoins();
+        }
+        return val;
+    }
+};
 
 class $modify(SubDownLevelTools, LevelTools) {
     static std::string getAudioFileName(int trackID) {
@@ -198,11 +265,14 @@ class $modify(SubDownLevelManager, GameLevelManager) {
             level->m_normalPercent = mod->getSavedValue<int>(fmt::format("normal_{}", levelID), 0);
             level->m_practicePercent = mod->getSavedValue<int>(fmt::format("practice_{}", levelID), 0);
 
+            int collectedCount = 0;
             for (int c = 1; c <= 3; ++c) {
-                bool collected = mod->getSavedValue<bool>(fmt::format("coin_{}_{}", levelID, c), false);
-                if (collected) {
-                    level->m_coinsVerified = 1;
+                if (mod->getSavedValue<bool>(fmt::format("coin_{}_{}", levelID, c), false)) {
+                    collectedCount++;
                 }
+            }
+            if (collectedCount > 0) {
+                level->m_coinsVerified = 1;
             }
 
             level->m_levelString = getCachedLevelString(levelID);
@@ -239,11 +309,8 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
         list->removeAllObjects();
         list->addObjectsFromArray(newOrder);
 
-        m_scrollLayer->updatePages();
-
-        // Fix 1: Return to the exact carousel page of the level you just exited
         int targetPage = page;
-        if (s_lastPlayedLevelID > 0) {
+        if (s_lastPlayedLevelID != 0) {
             int idx = 0;
             for (auto* obj : CCArrayExt<CCObject*>(list)) {
                 if (auto* lvl = typeinfo_cast<GJGameLevel*>(obj)) {
@@ -256,34 +323,26 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
             }
             s_lastPlayedLevelID = 0;
         }
+
+        m_scrollLayer->updatePages();
         m_scrollLayer->moveToPage(targetPage);
 
         return true;
     }
 
-    // Fix 2: Map each page index to its true level ID so vanilla and SubDown background colors stay accurate
     ccColor3B colorForPage(int page) {
         if (m_scrollLayer && m_scrollLayer->m_dynamicObjects) {
             auto* list = m_scrollLayer->m_dynamicObjects;
-            int count = static_cast<int>(list->count());
+            int count = list->count();
             if (count > 0) {
                 int wrapped = ((page % count) + count) % count;
                 if (auto* lvl = typeinfo_cast<GJGameLevel*>(list->objectAtIndex(wrapped))) {
                     int id = lvl->m_levelID.value();
-                    switch (id) {
-                        // SubDown custom signature colors
-                        case 1001: return { 215, 45,  25  }; // The Seven Seas (Molten Magma Red)
-                        case 1002: return { 235, 115, 20  }; // Viking Arena (Blazing Amber Orange)
-                        case 1003: return { 0,   165, 235 }; // Press Start (SubZero Glacier Cyan)
-                        case 1004: return { 195, 30,  65  }; // Airborne Robots (Crimson Lava)
-                        case 1005: return { 25,  110, 225 }; // Nock Em (Deep Frost Blue)
-                        case 1006: return { 70,  65,  215 }; // Power Trip (Electric Indigo Ice)
-                        default:
-                            // Map vanilla level ID (1..22) back to its original vanilla page index (0..21)
-                            if (id >= 1 && id <= 22) {
-                                return LevelSelectLayer::colorForPage(id - 1);
-                            }
-                            break;
+                    if (auto* info = getSubDownInfoByID(id)) {
+                        return info->bgColor;
+                    }
+                    if (id >= 1 && id <= 22) {
+                        return LevelSelectLayer::colorForPage(id - 1);
                     }
                 }
             }
