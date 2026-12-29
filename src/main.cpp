@@ -188,23 +188,6 @@ std::string getCachedLevelString(int levelID) {
 }
 
 class $modify(SubDownStatsManager, GameStatsManager) {
-    void collectUniqueItem(gd::string key, int value) {
-        int lvlID = 0, coinIdx = 0;
-        if (isSubDownCoinKey(key, lvlID, coinIdx)) {
-            Mod::get()->setSavedValue(fmt::format("coin_{}_{}", lvlID, coinIdx), true);
-            return;
-        }
-        GameStatsManager::collectUniqueItem(key, value);
-    }
-
-    bool hasUniqueItem(gd::string key) {
-        int lvlID = 0, coinIdx = 0;
-        if (isSubDownCoinKey(key, lvlID, coinIdx)) {
-            return Mod::get()->getSavedValue<bool>(fmt::format("coin_{}_{}", lvlID, coinIdx), false);
-        }
-        return GameStatsManager::hasUniqueItem(key);
-    }
-
     bool hasSecretCoin(char const* key) {
         if (key) {
             int lvlID = 0, coinIdx = 0;
