@@ -1,0 +1,66 @@
+name: Bug Report
+description: Report a bug, crash, or audio/visual glitch in Geometry Dash SubDown
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue with **Geometry Dash SubDown**! Please fill out the details below so it can be reproduced and fixed.
+  - type: dropdown
+    id: mod-version
+    attributes:
+      label: SubDown Version
+      options:
+        - v1.1.0
+        - v1.0.1
+        - v1.0.0
+    validations:
+      required: true
+  - type: input
+    id: device-platform
+    attributes:
+      label: Device & Platform
+      description: Which device, OS, and Geometry Dash / Geode version are you running?
+      placeholder: "e.g., Android 12 (DOOGEE T10), GD 2.2091, Geode v6.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: level-affected
+    attributes:
+      label: Affected Level or Menu
+      options:
+        - Level Select Carousel / Menus
+        - The Seven Seas (Meltdown)
+        - Viking Arena (Meltdown)
+        - Press Start (SubZero)
+        - Airborne Robots (Meltdown)
+        - Nock Em (SubZero)
+        - Power Trip (SubZero)
+        - Other / General
+    validations:
+      required: true
+  - type: checkboxes
+    id: enabled-settings
+    attributes:
+      label: Enabled SubDown Settings
+      description: Check the mod settings you currently have turned ON
+      options:
+        - label: Chronological Star Order
+        - label: Practice Mode Music Sync
+        - label: Completion Reward Popups
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug, crash, or glitch and how to reproduce it.
+      placeholder: "1. Go to...
+2. Start level...
+3. See error..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs-screenshots
+    attributes:
+      label: Geode Crash Log or Screenshots (Optional)
+      description: Paste any relevant Geode crash log text or drag and drop screenshots here.
