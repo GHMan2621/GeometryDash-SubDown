@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GameLevelManager.hpp>
 #include <Geode/modify/LevelSelectLayer.hpp>
+#include <Geode/modify/LevelPage.hpp>
 #include <Geode/modify/LevelTools.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
@@ -14,6 +15,11 @@
 
 using namespace geode::prelude;
 
+enum class SpinOffGame {
+    Meltdown,
+    SubZero
+};
+
 struct SubDownLevelInfo {
     int levelID;
     std::string name;
@@ -24,15 +30,16 @@ struct SubDownLevelInfo {
     int audioTrackID;
     int insertAfterVanillaID;
     ccColor3B bgColor;
+    SpinOffGame game;
 };
 
 static const std::vector<SubDownLevelInfo> SUBDOWN_LEVELS = {
-    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  101, 1, { 180, 35, 25 } },
-    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    102, 2, { 210, 75, 20 } },
-    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     103, 4, { 0, 145, 215 } },
-    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 104, 5, { 225, 110, 15 } },
-    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         105, 6, { 15, 95, 200 } },
-    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 8, { 45, 50, 185 } }
+    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  101, 1, { 180, 35, 25 }, SpinOffGame::Meltdown },
+    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    102, 2, { 210, 75, 20 }, SpinOffGame::Meltdown },
+    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     103, 4, { 0, 145, 215 }, SpinOffGame::SubZero  },
+    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 104, 5, { 225, 110, 15 }, SpinOffGame::Meltdown },
+    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         105, 6, { 15, 95, 200 }, SpinOffGame::SubZero  },
+    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 8, { 45, 50, 185 }, SpinOffGame::SubZero  }
 };
 
 static int s_lastPlayedLevelID = 0;
@@ -82,6 +89,70 @@ int getTotalCollectedSubDownCoins() {
     return total;
 }
 
+CCNode* createMeltdownFlameBadge() {
+    auto container = CCNode::create();
+    container->setContentSize({ 26.f, 26.f });
+
+    auto draw = CCDrawNode::create();
+    draw->setPosition({ 13.f, 13.f });
+
+    draw->drawDot({ 0.f, 0.f }, 12.f, { 0.12f, 0.04f, 0.02f, 0.85f });
+
+    CCPoint outerFlame[] = {
+        {  0.f,  10.f },
+        {  6.f,   2.f },
+        {  7.f,  -4.f },
+        {  3.f,  -9.f },
+        { -3.f,  -9.f },
+        { -7.f,  -4.f },
+        { -6.f,   2.f }
+    };
+    draw->drawPolygon(outerFlame, 7, { 1.0f, 0.35f, 0.05f, 1.0f }, 0.8f, { 1.0f, 0.75f, 0.1f, 1.0f });
+
+    CCPoint innerFlame[] = {
+        {  0.f,  5.f },
+        {  3.5f, -1.f },
+        {  2.f, -6.5f },
+        { -2.f, -6.5f },
+        { -3.5f, -1.f }
+    };
+    draw->drawPolygon(innerFlame, 5, { 1.0f, 0.92f, 0.25f, 1.0f }, 0.f, { 0.f, 0.f, 0.f, 0.f });
+
+    container->addChild(draw);
+    return container;
+}
+
+CCNode* createSubZeroSnowflakeBadge() {
+    auto container = CCNode::create();
+    container->setContentSize({ 26.f, 26.f });
+
+    auto draw = CCDrawNode::create();
+    draw->setPosition({ 13.f, 13.f });
+
+    draw->drawDot({ 0.f, 0.f }, 12.f, { 0.02f, 0.10f, 0.22f, 0.85f });
+
+    ccColor4F iceCyan = { 0.45f, 0.92f, 1.0f, 1.0f };
+    ccColor4F whiteCore = { 0.92f, 0.98f, 1.0f, 1.0f };
+
+    const float r = 9.0f;
+    const float dx = r * 0.866f;
+    const float dy = r * 0.5f;
+
+    draw->drawSegment({ 0.f, -r }, { 0.f, r }, 1.3f, iceCyan);
+    draw->drawSegment({ -dx, -dy }, { dx, dy }, 1.3f, iceCyan);
+    draw->drawSegment({ -dx, dy }, { dx, -dy }, 1.3f, iceCyan);
+
+    draw->drawSegment({ 0.f, 5.5f }, { -2.5f, 7.5f }, 1.0f, whiteCore);
+    draw->drawSegment({ 0.f, 5.5f }, {  2.5f, 7.5f }, 1.0f, whiteCore);
+    draw->drawSegment({ 0.f, -5.5f }, { -2.5f, -7.5f }, 1.0f, whiteCore);
+    draw->drawSegment({ 0.f, -5.5f }, {  2.5f, -7.5f }, 1.0f, whiteCore);
+
+    draw->drawDot({ 0.f, 0.f }, 2.2f, whiteCore);
+
+    container->addChild(draw);
+    return container;
+}
+
 std::string decompressGzip(const std::vector<uint8_t>& compressed) {
     if (compressed.empty()) return "";
     z_stream strm{};
@@ -117,7 +188,6 @@ std::string extractK4FromXml(const std::string& xml) {
 
     std::string levelData = xml.substr(sStart + 3, sEnd - (sStart + 3));
 
-    // Convert User Coins (ID 1329) to Official Secret Coins (ID 142)
     size_t pos = 0;
     while ((pos = levelData.find(",1329,", pos)) != std::string::npos) {
         levelData.replace(pos, 6, ",142,");
@@ -168,7 +238,6 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
         std::string unzipped = decompressGzip(decoded.unwrap());
         std::string k4 = extractK4FromXml(unzipped);
         if (!k4.empty()) {
-            log::info("SubDown: Loaded {} ({} chars)", filename, k4.size());
             return k4;
         }
     }
@@ -270,6 +339,31 @@ class $modify(SubDownLevelManager, GameLevelManager) {
     }
 };
 
+class $modify(SubDownLevelPage, LevelPage) {
+    void updateDynamicPage(GJGameLevel* level) {
+        LevelPage::updateDynamicPage(level);
+
+        if (auto* oldBadge = this->getChildByID("subdown-badge"_spr)) {
+            oldBadge->removeFromParent();
+        }
+
+        if (!level) return;
+        int id = level->m_levelID.value();
+        auto* info = getSubDownInfoByID(id);
+        if (!info) return;
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        CCNode* badge = (info->game == SpinOffGame::Meltdown)
+            ? createMeltdownFlameBadge()
+            : createSubZeroSnowflakeBadge();
+
+        badge->setID("subdown-badge"_spr);
+        badge->setAnchorPoint({ 0.5f, 0.5f });
+        badge->setPosition({ winSize.width / 2.f + 150.f, winSize.height / 2.f + 68.f });
+        this->addChild(badge, 10);
+    }
+};
+
 class $modify(SubDownLevelSelect, LevelSelectLayer) {
     bool init(int page) {
         if (!LevelSelectLayer::init(page)) return false;
@@ -278,18 +372,30 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
 
         auto* glm = GameLevelManager::sharedState();
         auto* list = m_scrollLayer->m_dynamicObjects;
+        bool chrono = Mod::get()->getSettingValue<bool>("chronological-order");
 
         CCArray* newOrder = CCArray::create();
         for (auto* obj : CCArrayExt<CCObject*>(list)) {
             newOrder->addObject(obj);
-            if (auto* lvl = typeinfo_cast<GJGameLevel*>(obj)) {
-                int vanillaID = lvl->m_levelID.value();
-                for (const auto& sub : SUBDOWN_LEVELS) {
-                    if (sub.insertAfterVanillaID == vanillaID) {
-                        if (auto* subLvl = glm->getMainLevel(sub.levelID, false)) {
-                            newOrder->addObject(subLvl);
+            if (chrono) {
+                if (auto* lvl = typeinfo_cast<GJGameLevel*>(obj)) {
+                    int vanillaID = lvl->m_levelID.value();
+                    for (const auto& sub : SUBDOWN_LEVELS) {
+                        if (sub.insertAfterVanillaID == vanillaID) {
+                            if (auto* subLvl = glm->getMainLevel(sub.levelID, false)) {
+                                newOrder->addObject(subLvl);
+                            }
                         }
                     }
+                }
+            }
+        }
+
+        // If Chronological Star Order is turned OFF, append all 6 SubDown levels after Dash
+        if (!chrono) {
+            for (const auto& sub : SUBDOWN_LEVELS) {
+                if (auto* subLvl = glm->getMainLevel(sub.levelID, false)) {
+                    newOrder->addObject(subLvl);
                 }
             }
         }
@@ -378,27 +484,61 @@ class $modify(SubDownPlayLayer, PlayLayer) {
         if (m_level) {
             int id = m_level->m_levelID.value();
             if (auto* info = getSubDownInfoByID(id)) {
+                bool practiceSync = Mod::get()->getSettingValue<bool>("practice-music-sync");
+                if (!m_isPracticeMode || practiceSync) {
+                    auto fullPath = (Mod::get()->getResourcesDir() / info->mp3File).string();
+                    auto* fmod = FMODAudioEngine::sharedEngine();
+                    fmod->stopAllMusic(true);
+                    fmod->playMusic(fullPath, false, 0.0f, 0);
+                    return;
+                }
+            }
+        }
+        PlayLayer::startMusic();
+    }
+
+    void togglePracticeMode(bool practice) {
+        PlayLayer::togglePracticeMode(practice);
+        if (!m_level) return;
+        int id = m_level->m_levelID.value();
+        if (auto* info = getSubDownInfoByID(id)) {
+            bool practiceSync = Mod::get()->getSettingValue<bool>("practice-music-sync");
+            if (practice && practiceSync) {
                 auto fullPath = (Mod::get()->getResourcesDir() / info->mp3File).string();
                 auto* fmod = FMODAudioEngine::sharedEngine();
                 fmod->stopAllMusic(true);
                 fmod->playMusic(fullPath, false, 0.0f, 0);
-                return;
             }
         }
-        PlayLayer::startMusic();
     }
 
     void levelComplete() {
         PlayLayer::levelComplete();
         if (!m_level) return;
         int id = m_level->m_levelID.value();
-        if (getSubDownInfoByID(id)) {
+        if (auto* info = getSubDownInfoByID(id)) {
             auto mod = Mod::get();
             if (!m_isPracticeMode) {
+                bool firstClear = mod->getSavedValue<int>(fmt::format("normal_{}", id), 0) < 100;
                 mod->setSavedValue(fmt::format("normal_{}", id), 100);
+
                 for (int c = 1; c <= 3; ++c) {
                     if (s_runCoinsCollected[c]) {
                         mod->setSavedValue(fmt::format("coin_{}_{}", id, c), true);
+                    }
+                }
+
+                // Trigger celebratory reward popup & bonus orbs/diamonds on first clear or 18-coin sweep
+                bool rewardsEnabled = mod->getSettingValue<bool>("completion-rewards");
+                if (rewardsEnabled && firstClear) {
+                    int bonusOrbs = info->stars * 50;
+                    int bonusDiamonds = info->stars * 5;
+                    if (auto* gsm = GameStatsManager::sharedState()) {
+                        gsm->incrementStat("14", bonusOrbs);     // Mana Orbs
+                        gsm->incrementStat("13", bonusDiamonds); // Diamonds
+                    }
+                    if (auto* rewardLayer = CurrencyRewardLayer::create(bonusOrbs, 0, bonusDiamonds, 0, CurrencySpriteType::Orb, 0, CurrencySpriteType::Diamond, 0, { 0.f, 0.f }, CurrencyRewardType::Default, 0.f, 1.0f)) {
+                        this->addChild(rewardLayer, 100);
                     }
                 }
             } else {
