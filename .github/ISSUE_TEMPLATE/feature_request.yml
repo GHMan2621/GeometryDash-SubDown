@@ -1,0 +1,34 @@
+name: Feature Request
+description: Suggest an improvement, setting toggle, or quality-of-life addition for Geometry Dash SubDown
+title: "[Suggestion]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to improve **Geometry Dash SubDown**? Note that SubDown is designed to focus specifically on the 6 official Meltdown & SubZero levels (18 coins), so quality-of-life settings, visual polish, and compatibility suggestions are especially welcome!
+  - type: dropdown
+    id: category
+    attributes:
+      label: Suggestion Category
+      options:
+        - Mod Settings / Toggles
+        - Level Select Carousel & UI Polish
+        - Audio / Practice Mode Sync
+        - Mod Compatibility
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Describe your idea
+      description: Explain what you would like added or changed and how it would improve the mod.
+      placeholder: "e.g., Add a toggle to customize the background color gradient for SubDown levels..."
+    validations:
+      required: true
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional Context (Optional)
+      description: Any examples from other Geode mods, screenshots, or extra details.
