@@ -8,6 +8,32 @@
 	"version": "v1.1.0",
 	"developer": "GHMan2621",
 	"description": "Integrates all 6 levels from Geometry Dash Meltdown and SubZero into the main level carousel in chronological star order.",
+	"links": {
+		"source": "https://github.com/GHMan2621/GeometryDash-SubDown",
+		"homepage": "https://github.com/GHMan2621/GeometryDash-SubDown",
+		"community": "https://github.com/GHMan2621/GeometryDash-SubDown/discussions"
+	},
+	"issues": {
+		"info": "Report bugs or suggest features on GitHub!",
+		"url": "https://github.com/GHMan2621/GeometryDash-SubDown/issues"
+	},
+	"tags": [
+		"content",
+		"enhancement",
+		"offline"
+	],
+	"dependencies": {
+		"fleym.nongd": {
+			"version": ">=v2.0.0",
+			"importance": "recommended"
+		}
+	},
+	"resources": {
+		"sprites": [
+			"resources/meltdown_badge.png",
+			"resources/subzero_badge.png"
+		]
+	},
 	"settings": {
 		"chronological-order": {
 			"name": "Chronological Star Order",
@@ -17,24 +43,15 @@
 		},
 		"practice-music-sync": {
 			"name": "Practice Mode Music Sync",
-			"description": "Play the official Meltdown & SubZero soundtracks during Practice Mode.",
+			"description": "Keep the Meltdown & SubZero soundtracks playing during Practice Mode.",
 			"type": "bool",
 			"default": true
 		},
 		"completion-rewards": {
 			"name": "Completion Reward Popups",
-			"description": "Grant bonus Mana Orbs and Diamonds when beating SubDown levels or collecting all 18 coins.",
+			"description": "Grant bonus Mana Orbs and Diamonds when beating SubDown levels.",
 			"type": "bool",
 			"default": true
 		}
-	},
-	"links": {
-		"source": "https://github.com/GHMan2621/GeometryDash-SubDown",
-		"homepage": "https://github.com/GHMan2621/GeometryDash-SubDown",
-		"community": "https://github.com/GHMan2621/GeometryDash-SubDown/discussions"
-	},
-	"issues": {
-		"info": "Report bugs or suggest features on GitHub!",
-		"url": "https://github.com/GHMan2621/GeometryDash-SubDown/issues"
 	}
 }
