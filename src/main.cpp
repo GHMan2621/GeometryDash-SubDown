@@ -51,11 +51,10 @@ const SubDownLevelInfo* getSubDownInfoByID(int id) {
     return nullptr;
 }
 
-std::optional<std::filesystem::path> getLocalSongOverridePath(const SubDownLevelInfo& info) {
-    std::error_code ec;
+std::optional<std::string> getLocalSongOverridePath(const SubDownLevelInfo& info) {
     auto customSongPath = Mod::get()->getSaveDir() / "songs" / info.mp3File;
-    if (std::filesystem::exists(customSongPath, ec) && !ec) {
-        return customSongPath;
+    if (customSongPath.exists()) {
+        return customSongPath.string();
     }
     return std::nullopt;
 }
@@ -201,7 +200,7 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
     auto path = Mod::get()->getResourcesDir() / filename;
     auto readRes = geode::utils::file::readBinary(path);
     if (!readRes) {
-        log::error("SubDown: Could not read {}: {}", geode::utils::string::pathToString(path), readRes.unwrapErr());
+        log::error("SubDown: Could not read {}: {}", path.string(), readRes.unwrapErr());
         return "";
     }
 
@@ -458,7 +457,7 @@ class $modify(SubDownPlayLayer, PlayLayer) {
                     if (auto localPath = getLocalSongOverridePath(*info)) {
                         auto* fmod = FMODAudioEngine::sharedEngine();
                         fmod->stopAllMusic(true);
-                        fmod->playMusic(geode::utils::string::pathToString(*localPath), false, 0.0f, 0);
+                        fmod->playMusic(*localPath, false, 0.0f, 0);
                         return;
                     }
                 }
@@ -477,7 +476,7 @@ class $modify(SubDownPlayLayer, PlayLayer) {
                 if (auto localPath = getLocalSongOverridePath(*info)) {
                     auto* fmod = FMODAudioEngine::sharedEngine();
                     fmod->stopAllMusic(true);
-                    fmod->playMusic(geode::utils::string::pathToString(*localPath), false, 0.0f, 0);
+                    fmod->playMusic(*localPath, false, 0.0f, 0);
                 }
             }
         }
