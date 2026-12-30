@@ -8,11 +8,6 @@
 	"version": "v1.1.0",
 	"developer": "GHMan2621",
 	"description": "Integrates all 6 levels from Geometry Dash Meltdown and SubZero into the main level carousel in chronological star order.",
-	"resources": {
-		"files": [
-			"resources/*.gdlvl"
-		]
-	},
 	"settings": {
 		"chronological-order": {
 			"name": "Chronological Star Order",
