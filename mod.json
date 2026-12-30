@@ -22,12 +22,13 @@
 		"enhancement",
 		"offline"
 	],
-	"dependencies": {
-		"fleym.nongd": {
+	"dependencies": [
+		{
+			"id": "fleym.nongd",
 			"version": ">=v2.0.0",
 			"importance": "recommended"
 		}
-	},
+	],
 	"resources": {
 		"sprites": [
 			"resources/meltdown_badge.png",
