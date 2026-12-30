@@ -36,7 +36,8 @@
 	},
 	"links": {
 		"source": "https://github.com/GHMan2621/GeometryDash-SubDown",
-		"homepage": "https://github.com/GHMan2621/GeometryDash-SubDown"
+		"homepage": "https://github.com/GHMan2621/GeometryDash-SubDown",
+		"community": "https://github.com/GHMan2621/GeometryDash-SubDown/discussions"
 	},
 	"issues": {
 		"info": "Report bugs or suggest features on GitHub!",
