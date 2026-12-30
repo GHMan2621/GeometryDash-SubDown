@@ -85,18 +85,20 @@ std::optional<std::string> getLocalSongOverridePath(const SubDownLevelInfo& info
         return customSongPath.string();
     }
 
-    // 2. Check Jukebox's NONG directory (if user has Jukebox installed on Android/PC!)
-    auto jukeboxDir = Mod::get()->getSaveDir().parent_path() / "fleym.nongd" / "nongs";
-    if (jukeboxDir.exists()) {
+    // 2. Check Jukebox's NONG directory (if user has Jukebox installed on Android/PC)
+    std::error_code ec;
+    auto saveStdPath = std::filesystem::path(Mod::get()->getSaveDir().string());
+    auto jukeboxDir = saveStdPath.parent_path() / "fleym.nongd" / "nongs";
+    if (std::filesystem::exists(jukeboxDir, ec) && !ec) {
         auto jbByName = jukeboxDir / info.mp3File;
-        if (jbByName.exists()) return jbByName.string();
+        if (std::filesystem::exists(jbByName, ec) && !ec) return jbByName.string();
 
         if (activeSongID > 0) {
             auto jbByID = jukeboxDir / fmt::format("{}.mp3", activeSongID);
-            if (jbByID.exists()) return jbByID.string();
+            if (std::filesystem::exists(jbByID, ec) && !ec) return jbByID.string();
         }
         auto jbByDefaultID = jukeboxDir / fmt::format("{}.mp3", info.defaultSongID);
-        if (jbByDefaultID.exists()) return jbByDefaultID.string();
+        if (std::filesystem::exists(jbByDefaultID, ec) && !ec) return jbByDefaultID.string();
     }
 
     // 3. Check GD's standard downloaded song path
@@ -104,7 +106,6 @@ std::optional<std::string> getLocalSongOverridePath(const SubDownLevelInfo& info
         if (auto* mdm = MusicDownloadManager::sharedState()) {
             std::string gdSongPath = mdm->pathForSong(activeSongID);
             if (!gdSongPath.empty()) {
-                std::error_code ec;
                 if (std::filesystem::exists(std::filesystem::path(gdSongPath), ec) && !ec) {
                     return gdSongPath;
                 }
