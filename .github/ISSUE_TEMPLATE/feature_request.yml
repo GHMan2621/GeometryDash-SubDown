@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Have an idea to improve **Geometry Dash SubDown**? Note that SubDown is designed to focus specifically on the 6 official Meltdown & SubZero levels (18 coins), so quality-of-life settings, visual polish, and compatibility suggestions are especially welcome!
+        Have an idea to improve **Geometry Dash SubDown**? Note that SubDown is designed to focus on the 6 official Meltdown & SubZero levels (18 coins), so quality-of-life settings, visual polish, and compatibility suggestions are especially welcome!
   - type: dropdown
     id: category
     attributes:
