@@ -6,10 +6,12 @@
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
+#include <Geode/utils/web.hpp>
 #include <Geode/utils/base64.hpp>
 #include <zlib.h>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 
 using namespace geode::prelude;
 
@@ -20,10 +22,10 @@ enum class SpinOffGame {
 
 struct SubDownLevelInfo {
     int levelID;
+    int onlineSourceID;
     std::string name;
     int stars;
     GJDifficulty difficulty;
-    std::string gdlvlFile;
     std::string mp3File;
     int songID;
     int insertAfterVanillaID;
@@ -31,18 +33,21 @@ struct SubDownLevelInfo {
     SpinOffGame game;
 };
 
-// Official Newgrounds / GD Music Library Song IDs (avoids bundling copyrighted MP3s in .geode)
+// Zero bundled assets: fetches level data from RobTop's servers on first play and caches locally,
+// while using official Newgrounds / GD Music Library song IDs.
 static const std::vector<SubDownLevelInfo> SUBDOWN_LEVELS = {
-    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  1271751,  1, { 180, 35, 25 }, SpinOffGame::Meltdown },
-    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    1271748,  2, { 210, 75, 20 }, SpinOffGame::Meltdown },
-    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     10007241, 4, { 0, 145, 215 }, SpinOffGame::SubZero  },
-    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 1138716,  5, { 225, 110, 15 }, SpinOffGame::Meltdown },
-    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         782870,   6, { 15, 95, 200 }, SpinOffGame::SubZero  },
-    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      780702,   8, { 45, 50, 185 }, SpinOffGame::SubZero  }
+    { 1001, 77240636, "The Seven Seas",  1, GJDifficulty::Easy,   "the_seven_seas.mp3",  1271751,  1, { 180, 35, 25 }, SpinOffGame::Meltdown },
+    { 1002, 77240637, "Viking Arena",    2, GJDifficulty::Normal, "viking_arena.mp3",    1271748,  2, { 210, 75, 20 }, SpinOffGame::Meltdown },
+    { 1003, 40497540, "Press Start",     4, GJDifficulty::Normal, "press_start.mp3",     10007241, 4, { 0, 145, 215 }, SpinOffGame::SubZero  },
+    { 1004, 77240642, "Airborne Robots", 5, GJDifficulty::Hard,   "airborne_robots.mp3", 1138716,  5, { 225, 110, 15 }, SpinOffGame::Meltdown },
+    { 1005, 97485550, "Nock Em",         6, GJDifficulty::Hard,   "nock_em.mp3",         782870,   6, { 15, 95, 200 }, SpinOffGame::SubZero  },
+    { 1006, 97494141, "Power Trip",      8, GJDifficulty::Harder, "power_trip.mp3",      780702,   8, { 45, 50, 185 }, SpinOffGame::SubZero  }
 };
 
 static int s_lastPlayedLevelID = 0;
 static bool s_runCoinsCollected[4] = { false, false, false, false };
+static std::unordered_map<int, std::string> s_levelStringCache;
+static std::unordered_set<int> s_downloadsInProgress;
 
 const SubDownLevelInfo* getSubDownInfoByID(int id) {
     for (const auto& info : SUBDOWN_LEVELS) {
@@ -57,6 +62,120 @@ std::optional<std::string> getLocalSongOverridePath(const SubDownLevelInfo& info
         return customSongPath.string();
     }
     return std::nullopt;
+}
+
+std::string normalizeLevelString(std::string levelData) {
+    size_t pos = 0;
+    while ((pos = levelData.find(",1329,", pos)) != std::string::npos) {
+        levelData.replace(pos, 6, ",142,");
+        pos += 5;
+    }
+    return levelData;
+}
+
+std::string parseLevelStringFromServerResponse(const std::string& response) {
+    if (response.empty() || response == "-1") return "";
+    std::string firstLevel = response.substr(0, response.find('#'));
+    size_t pos = 0;
+    while (pos < firstLevel.size()) {
+        size_t sep1 = firstLevel.find(':', pos);
+        if (sep1 == std::string::npos) break;
+        std::string key = firstLevel.substr(pos, sep1 - pos);
+        size_t sep2 = firstLevel.find(':', sep1 + 1);
+        std::string val = (sep2 == std::string::npos)
+            ? firstLevel.substr(sep1 + 1)
+            : firstLevel.substr(sep1 + 1, sep2 - (sep1 + 1));
+
+        if (key == "4" && !val.empty()) {
+            return normalizeLevelString(val);
+        }
+        if (sep2 == std::string::npos) break;
+        pos = sep2 + 1;
+    }
+    return "";
+}
+
+std::string getCachedLevelString(int levelID) {
+    auto it = s_levelStringCache.find(levelID);
+    if (it != s_levelStringCache.end() && !it->second.empty()) {
+        return it->second;
+    }
+
+    auto cacheFile = Mod::get()->getSaveDir() / "levels" / fmt::format("{}.txt", levelID);
+    if (cacheFile.exists()) {
+        if (auto res = geode::utils::file::readString(cacheFile)) {
+            std::string data = normalizeLevelString(res.unwrap());
+            if (!data.empty()) {
+                s_levelStringCache[levelID] = data;
+                return data;
+            }
+        }
+    }
+    return "";
+}
+
+void saveCachedLevelString(int levelID, const std::string& levelString) {
+    if (levelString.empty()) return;
+    s_levelStringCache[levelID] = levelString;
+
+    auto levelsDir = Mod::get()->getSaveDir() / "levels";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(levelsDir.string()), ec);
+
+    auto cacheFile = levelsDir / fmt::format("{}.txt", levelID);
+    (void)geode::utils::file::writeString(cacheFile, levelString);
+}
+
+void prefetchSubDownLevel(const SubDownLevelInfo& info, bool notifyUser) {
+    if (!getCachedLevelString(info.levelID).empty()) return;
+    if (s_downloadsInProgress.count(info.levelID)) return;
+
+    s_downloadsInProgress.insert(info.levelID);
+    int localID = info.levelID;
+    int onlineID = info.onlineSourceID;
+    std::string levelName = info.name;
+
+    if (notifyUser) {
+        Notification::create(fmt::format("Downloading {}...", levelName), NotificationIcon::Loading)->show();
+    }
+
+    web::WebRequest req;
+    req.userAgent("");
+    req.bodyString(fmt::format("secret=Wmfd2893gb7&levelID={}", onlineID));
+
+    async::spawn(
+        req.post("http://www.boomlings.com/database/downloadGJLevel22.php"),
+        [localID, levelName, notifyUser](web::WebResponse res) {
+            s_downloadsInProgress.erase(localID);
+            if (!res.ok()) {
+                if (notifyUser) {
+                    Notification::create(fmt::format("Failed to download {}", levelName), NotificationIcon::Error)->show();
+                }
+                return;
+            }
+
+            auto textRes = res.string();
+            if (!textRes) return;
+
+            std::string levelStr = parseLevelStringFromServerResponse(textRes.unwrap());
+            if (!levelStr.empty()) {
+                saveCachedLevelString(localID, levelStr);
+                if (notifyUser) {
+                    Notification::create(fmt::format("{} ready to play!", levelName), NotificationIcon::Success)->show();
+                }
+            } else if (notifyUser) {
+                Notification::create(fmt::format("Could not parse {}", levelName), NotificationIcon::Error)->show();
+            }
+        }
+    );
+}
+
+void prefetchAllMissingLevels() {
+    for (const auto& info : SUBDOWN_LEVELS) {
+        if (getCachedLevelString(info.levelID).empty()) {
+            prefetchSubDownLevel(info, false);
+        }
+    }
 }
 
 bool isSubDownCoinKey(const std::string& key, int& outLevelID, int& outCoinIndex) {
@@ -153,105 +272,6 @@ CCNode* createSubZeroSnowflakeBadge() {
     return container;
 }
 
-std::string decompressGzip(const std::vector<uint8_t>& compressed) {
-    if (compressed.empty()) return "";
-    z_stream strm{};
-    strm.next_in = const_cast<Bytef*>(compressed.data());
-    strm.avail_in = static_cast<uInt>(compressed.size());
-
-    if (inflateInit2(&strm, 47) != Z_OK) return "";
-
-    std::string out;
-    char buffer[65536];
-    int ret;
-    do {
-        strm.next_out = reinterpret_cast<Bytef*>(buffer);
-        strm.avail_out = sizeof(buffer);
-        ret = inflate(&strm, Z_NO_FLUSH);
-        if (ret == Z_STREAM_ERROR || ret == Z_DATA_ERROR || ret == Z_MEM_ERROR) {
-            inflateEnd(&strm);
-            return "";
-        }
-        out.append(buffer, sizeof(buffer) - strm.avail_out);
-    } while (ret != Z_STREAM_END);
-
-    inflateEnd(&strm);
-    return out;
-}
-
-std::string extractK4FromXml(const std::string& xml) {
-    size_t k4Pos = xml.find("<k>k4</k>");
-    if (k4Pos == std::string::npos) return "";
-    size_t sStart = xml.find("<s>", k4Pos);
-    size_t sEnd = xml.find("</s>", sStart);
-    if (sStart == std::string::npos || sEnd == std::string::npos) return "";
-
-    std::string levelData = xml.substr(sStart + 3, sEnd - (sStart + 3));
-
-    size_t pos = 0;
-    while ((pos = levelData.find(",1329,", pos)) != std::string::npos) {
-        levelData.replace(pos, 6, ",142,");
-        pos += 5;
-    }
-    return levelData;
-}
-
-std::string loadLevelStringFromGdlvl(const std::string& filename) {
-    auto path = Mod::get()->getResourcesDir() / filename;
-    auto readRes = geode::utils::file::readBinary(path);
-    if (!readRes) {
-        log::error("SubDown: Could not read {}: {}", path.string(), readRes.unwrapErr());
-        return "";
-    }
-
-    const auto& bytes = readRes.unwrap();
-
-    std::string xml = decompressGzip(bytes);
-    if (!xml.empty()) {
-        std::string k4 = extractK4FromXml(xml);
-        if (!k4.empty()) return k4;
-    }
-
-    std::string rawText(bytes.begin(), bytes.end());
-    if (rawText.find("<k>k4</k>") != std::string::npos) {
-        std::string k4 = extractK4FromXml(rawText);
-        if (!k4.empty()) return k4;
-    }
-
-    while (!rawText.empty() && (
-        rawText.back() == '\n' || rawText.back() == '\r' ||
-        rawText.back() == ' '   || rawText.back() == '='
-    )) {
-        rawText.pop_back();
-    }
-
-    for (char& ch : rawText) {
-        if (ch == '+') ch = '-';
-        else if (ch == '/') ch = '_';
-    }
-
-    if (auto decoded = base64::decode(rawText, base64::Base64Variant::Url)) {
-        std::string unzipped = decompressGzip(decoded.unwrap());
-        std::string k4 = extractK4FromXml(unzipped);
-        if (!k4.empty()) {
-            return k4;
-        }
-    }
-
-    log::error("SubDown: Failed to decode {}", filename);
-    return "";
-}
-
-std::string getCachedLevelString(int levelID) {
-    static std::unordered_map<int, std::string> cache;
-    if (cache.find(levelID) == cache.end() || cache[levelID].empty()) {
-        if (auto* info = getSubDownInfoByID(levelID)) {
-            cache[levelID] = loadLevelStringFromGdlvl(info->gdlvlFile);
-        }
-    }
-    return cache[levelID];
-}
-
 class $modify(SubDownStatsManager, GameStatsManager) {
     bool hasSecretCoin(char const* key) {
         if (key) {
@@ -321,6 +341,15 @@ class $modify(SubDownLevelPage, LevelPage) {
         auto* info = getSubDownInfoByID(id);
         if (!info) return;
 
+        if (level->m_levelString.empty()) {
+            std::string cached = getCachedLevelString(id);
+            if (!cached.empty()) {
+                level->m_levelString = cached;
+            } else {
+                prefetchSubDownLevel(*info, false);
+            }
+        }
+
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         CCNode* badge = (info->game == SpinOffGame::Meltdown)
             ? createMeltdownFlameBadge()
@@ -331,6 +360,24 @@ class $modify(SubDownLevelPage, LevelPage) {
         badge->setPosition({ winSize.width / 2.f + 150.f, winSize.height / 2.f + 68.f });
         this->addChild(badge, 10);
     }
+
+    void onPlay(CCObject* sender) {
+        if (m_level) {
+            int id = m_level->m_levelID.value();
+            if (auto* info = getSubDownInfoByID(id)) {
+                if (m_level->m_levelString.empty()) {
+                    std::string cached = getCachedLevelString(id);
+                    if (!cached.empty()) {
+                        m_level->m_levelString = cached;
+                    } else {
+                        prefetchSubDownLevel(*info, true);
+                        return;
+                    }
+                }
+            }
+        }
+        LevelPage::onPlay(sender);
+    }
 };
 
 class $modify(SubDownLevelSelect, LevelSelectLayer) {
@@ -338,6 +385,8 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
         if (!LevelSelectLayer::init(page)) return false;
 
         if (!m_scrollLayer || !m_scrollLayer->m_dynamicObjects) return true;
+
+        prefetchAllMissingLevels();
 
         auto* glm = GameLevelManager::sharedState();
         auto* list = m_scrollLayer->m_dynamicObjects;
