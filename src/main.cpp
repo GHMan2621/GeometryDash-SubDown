@@ -2,14 +2,12 @@
 #include <Geode/modify/GameLevelManager.hpp>
 #include <Geode/modify/LevelSelectLayer.hpp>
 #include <Geode/modify/LevelPage.hpp>
-#include <Geode/modify/LevelTools.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/utils/base64.hpp>
 #include <zlib.h>
-#include <fstream>
 #include <vector>
 #include <unordered_map>
 
@@ -27,19 +25,20 @@ struct SubDownLevelInfo {
     GJDifficulty difficulty;
     std::string gdlvlFile;
     std::string mp3File;
-    int audioTrackID;
+    int songID;
     int insertAfterVanillaID;
     ccColor3B bgColor;
     SpinOffGame game;
 };
 
+// Official Newgrounds / GD Music Library Song IDs (avoids bundling copyrighted MP3s in .geode)
 static const std::vector<SubDownLevelInfo> SUBDOWN_LEVELS = {
-    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  101, 1, { 180, 35, 25 }, SpinOffGame::Meltdown },
-    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    102, 2, { 210, 75, 20 }, SpinOffGame::Meltdown },
-    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     103, 4, { 0, 145, 215 }, SpinOffGame::SubZero  },
-    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 104, 5, { 225, 110, 15 }, SpinOffGame::Meltdown },
-    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         105, 6, { 15, 95, 200 }, SpinOffGame::SubZero  },
-    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 8, { 45, 50, 185 }, SpinOffGame::SubZero  }
+    { 1001, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  1271751,  1, { 180, 35, 25 }, SpinOffGame::Meltdown },
+    { 1002, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    1271748,  2, { 210, 75, 20 }, SpinOffGame::Meltdown },
+    { 1003, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     10007241, 4, { 0, 145, 215 }, SpinOffGame::SubZero  },
+    { 1004, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 1138716,  5, { 225, 110, 15 }, SpinOffGame::Meltdown },
+    { 1005, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         782870,   6, { 15, 95, 200 }, SpinOffGame::SubZero  },
+    { 1006, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      780702,   8, { 45, 50, 185 }, SpinOffGame::SubZero  }
 };
 
 static int s_lastPlayedLevelID = 0;
@@ -52,11 +51,13 @@ const SubDownLevelInfo* getSubDownInfoByID(int id) {
     return nullptr;
 }
 
-const SubDownLevelInfo* getSubDownInfoByTrack(int trackID) {
-    for (const auto& info : SUBDOWN_LEVELS) {
-        if (info.audioTrackID == trackID) return &info;
+std::optional<std::filesystem::path> getLocalSongOverridePath(const SubDownLevelInfo& info) {
+    std::error_code ec;
+    auto customSongPath = Mod::get()->getSaveDir() / "songs" / info.mp3File;
+    if (std::filesystem::exists(customSongPath, ec) && !ec) {
+        return customSongPath;
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 bool isSubDownCoinKey(const std::string& key, int& outLevelID, int& outCoinIndex) {
@@ -198,16 +199,13 @@ std::string extractK4FromXml(const std::string& xml) {
 
 std::string loadLevelStringFromGdlvl(const std::string& filename) {
     auto path = Mod::get()->getResourcesDir() / filename;
-    std::ifstream file(path.string(), std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        log::error("SubDown: Could not open {}", path.string());
+    auto readRes = geode::utils::file::readBinary(path);
+    if (!readRes) {
+        log::error("SubDown: Could not read {}: {}", geode::utils::string::pathToString(path), readRes.unwrapErr());
         return "";
     }
 
-    std::streamsize size = file.tellg();
-    file.seekg(0, std::ios::beg);
-    std::vector<uint8_t> bytes(size);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()), size)) return "";
+    const auto& bytes = readRes.unwrap();
 
     std::string xml = decompressGzip(bytes);
     if (!xml.empty()) {
@@ -223,7 +221,7 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
 
     while (!rawText.empty() && (
         rawText.back() == '\n' || rawText.back() == '\r' ||
-        rawText.back() == ' '  || rawText.back() == '='
+        rawText.back() == ' '   || rawText.back() == '='
     )) {
         rawText.pop_back();
     }
@@ -233,8 +231,7 @@ std::string loadLevelStringFromGdlvl(const std::string& filename) {
         else if (ch == '/') ch = '_';
     }
 
-    auto decoded = base64::decode(rawText, base64::Base64Variant::Url);
-    if (decoded.isOk()) {
+    if (auto decoded = base64::decode(rawText, base64::Base64Variant::Url)) {
         std::string unzipped = decompressGzip(decoded.unwrap());
         std::string k4 = extractK4FromXml(unzipped);
         if (!k4.empty()) {
@@ -276,36 +273,6 @@ class $modify(SubDownStatsManager, GameStatsManager) {
     }
 };
 
-class $modify(SubDownLevelTools, LevelTools) {
-    static std::string getAudioFileName(int trackID) {
-        if (auto* info = getSubDownInfoByTrack(trackID)) {
-            auto fullPath = Mod::get()->getResourcesDir() / info->mp3File;
-            return fullPath.string();
-        }
-        return LevelTools::getAudioFileName(trackID);
-    }
-
-    static std::string getAudioTitle(int trackID) {
-        if (auto* info = getSubDownInfoByTrack(trackID)) {
-            return info->name;
-        }
-        return LevelTools::getAudioTitle(trackID);
-    }
-
-    static std::string nameForArtist(int artistID) {
-        if (artistID == 101 || artistID == 102 || artistID == 104) return "F-777";
-        if (artistID == 103) return "MDK";
-        if (artistID == 105) return "Bossfight";
-        if (artistID == 106) return "Boom Kitty";
-        return LevelTools::nameForArtist(artistID);
-    }
-
-    static int artistForAudio(int trackID) {
-        if (trackID >= 101 && trackID <= 106) return trackID;
-        return LevelTools::artistForAudio(trackID);
-    }
-};
-
 class $modify(SubDownLevelManager, GameLevelManager) {
     GJGameLevel* getMainLevel(int levelID, bool dontGetLevelString) {
         if (auto* info = getSubDownInfoByID(levelID)) {
@@ -314,7 +281,8 @@ class $modify(SubDownLevelManager, GameLevelManager) {
             level->m_levelName = info->name;
             level->m_stars = info->stars;
             level->m_difficulty = info->difficulty;
-            level->m_audioTrack = info->audioTrackID;
+            level->m_audioTrack = 0;
+            level->m_songID = info->songID;
             level->m_levelType = GJLevelType::Main;
             level->m_coins = 3;
 
@@ -332,7 +300,9 @@ class $modify(SubDownLevelManager, GameLevelManager) {
                 level->m_coinsVerified = 1;
             }
 
-            level->m_levelString = getCachedLevelString(levelID);
+            if (!dontGetLevelString) {
+                level->m_levelString = getCachedLevelString(levelID);
+            }
             return level;
         }
         return GameLevelManager::getMainLevel(levelID, dontGetLevelString);
@@ -374,7 +344,7 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
         auto* list = m_scrollLayer->m_dynamicObjects;
         bool chrono = Mod::get()->getSettingValue<bool>("chronological-order");
 
-        CCArray* newOrder = CCArray::create();
+        auto newOrder = Ref<CCArray>::adopt(CCArray::create());
         for (auto* obj : CCArrayExt<CCObject*>(list)) {
             newOrder->addObject(obj);
             if (chrono) {
@@ -391,7 +361,6 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
             }
         }
 
-        // If Chronological Star Order is turned OFF, append all 6 SubDown levels after Dash
         if (!chrono) {
             for (const auto& sub : SUBDOWN_LEVELS) {
                 if (auto* subLvl = glm->getMainLevel(sub.levelID, false)) {
@@ -486,11 +455,12 @@ class $modify(SubDownPlayLayer, PlayLayer) {
             if (auto* info = getSubDownInfoByID(id)) {
                 bool practiceSync = Mod::get()->getSettingValue<bool>("practice-music-sync");
                 if (!m_isPracticeMode || practiceSync) {
-                    auto fullPath = (Mod::get()->getResourcesDir() / info->mp3File).string();
-                    auto* fmod = FMODAudioEngine::sharedEngine();
-                    fmod->stopAllMusic(true);
-                    fmod->playMusic(fullPath, false, 0.0f, 0);
-                    return;
+                    if (auto localPath = getLocalSongOverridePath(*info)) {
+                        auto* fmod = FMODAudioEngine::sharedEngine();
+                        fmod->stopAllMusic(true);
+                        fmod->playMusic(geode::utils::string::pathToString(*localPath), false, 0.0f, 0);
+                        return;
+                    }
                 }
             }
         }
@@ -504,10 +474,11 @@ class $modify(SubDownPlayLayer, PlayLayer) {
         if (auto* info = getSubDownInfoByID(id)) {
             bool practiceSync = Mod::get()->getSettingValue<bool>("practice-music-sync");
             if (practice && practiceSync) {
-                auto fullPath = (Mod::get()->getResourcesDir() / info->mp3File).string();
-                auto* fmod = FMODAudioEngine::sharedEngine();
-                fmod->stopAllMusic(true);
-                fmod->playMusic(fullPath, false, 0.0f, 0);
+                if (auto localPath = getLocalSongOverridePath(*info)) {
+                    auto* fmod = FMODAudioEngine::sharedEngine();
+                    fmod->stopAllMusic(true);
+                    fmod->playMusic(geode::utils::string::pathToString(*localPath), false, 0.0f, 0);
+                }
             }
         }
     }
@@ -528,14 +499,13 @@ class $modify(SubDownPlayLayer, PlayLayer) {
                     }
                 }
 
-                // Trigger celebratory reward popup & bonus orbs/diamonds on first clear or 18-coin sweep
                 bool rewardsEnabled = mod->getSettingValue<bool>("completion-rewards");
                 if (rewardsEnabled && firstClear) {
                     int bonusOrbs = info->stars * 50;
                     int bonusDiamonds = info->stars * 5;
                     if (auto* gsm = GameStatsManager::sharedState()) {
-                        gsm->incrementStat("14", bonusOrbs);     // Mana Orbs
-                        gsm->incrementStat("13", bonusDiamonds); // Diamonds
+                        gsm->incrementStat("14", bonusOrbs);
+                        gsm->incrementStat("13", bonusDiamonds);
                     }
                     if (auto* rewardLayer = CurrencyRewardLayer::create(bonusOrbs, 0, bonusDiamonds, 0, CurrencySpriteType::Orb, 0, CurrencySpriteType::Diamond, 0, { 0.f, 0.f }, CurrencyRewardType::Default, 0.f, 1.0f)) {
                         this->addChild(rewardLayer, 100);
