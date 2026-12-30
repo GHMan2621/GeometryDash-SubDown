@@ -2,16 +2,18 @@
 #include <Geode/modify/GameLevelManager.hpp>
 #include <Geode/modify/LevelSelectLayer.hpp>
 #include <Geode/modify/LevelPage.hpp>
+#include <Geode/modify/LevelTools.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/utils/web.hpp>
+#include <Geode/utils/async.hpp>
 #include <Geode/utils/base64.hpp>
 #include <zlib.h>
+#include <algorithm>
 #include <vector>
 #include <unordered_map>
-#include <unordered_set>
 
 using namespace geode::prelude;
 
@@ -22,33 +24,34 @@ enum class SpinOffGame {
 
 struct SubDownLevelInfo {
     int levelID;
-    int onlineSourceID;
+    int onlineReplicaID;
     std::string name;
     int stars;
     GJDifficulty difficulty;
+    std::string gdlvlFile;
     std::string mp3File;
+    int audioTrackID;
     int defaultSongID;
     int insertAfterVanillaID;
     ccColor3B bgColor;
     SpinOffGame game;
 };
 
-// Zero bundled assets: fetches level data & official song IDs from RobTop's servers on first play
-// and caches them locally. Also checks Jukebox's NONG directory and local mod save directory!
 static const std::vector<SubDownLevelInfo> SUBDOWN_LEVELS = {
-    { 1001, 77240636, "The Seven Seas",  1, GJDifficulty::Easy,   "the_seven_seas.mp3",  1271751,  1, { 180, 35, 25 }, SpinOffGame::Meltdown },
-    { 1002, 77240637, "Viking Arena",    2, GJDifficulty::Normal, "viking_arena.mp3",    1271748,  2, { 210, 75, 20 }, SpinOffGame::Meltdown },
-    { 1003, 40497540, "Press Start",     4, GJDifficulty::Normal, "press_start.mp3",     10007241, 4, { 0, 145, 215 }, SpinOffGame::SubZero  },
-    { 1004, 77240642, "Airborne Robots", 5, GJDifficulty::Hard,   "airborne_robots.mp3", 1138716,  5, { 225, 110, 15 }, SpinOffGame::Meltdown },
-    { 1005, 97485550, "Nock Em",         6, GJDifficulty::Hard,   "nock_em.mp3",         782870,   6, { 15, 95, 200 }, SpinOffGame::SubZero  },
-    { 1006, 97494141, "Power Trip",      8, GJDifficulty::Harder, "power_trip.mp3",      780702,   8, { 45, 50, 185 }, SpinOffGame::SubZero  }
+    { 1001, 77240636, "The Seven Seas",  1, GJDifficulty::Easy,   "The Seven Seas.gdlvl",  "the_seven_seas.mp3",  101, 1271751,  1, { 180, 35, 25 }, SpinOffGame::Meltdown },
+    { 1002, 77240637, "Viking Arena",    2, GJDifficulty::Normal, "Viking Arena.gdlvl",    "viking_arena.mp3",    102, 1271748,  2, { 210, 75, 20 }, SpinOffGame::Meltdown },
+    { 1003, 40497540, "Press Start",     4, GJDifficulty::Normal, "Press Start.gdlvl",     "press_start.mp3",     103, 10007241, 4, { 0, 145, 215 }, SpinOffGame::SubZero  },
+    { 1004, 77240642, "Airborne Robots", 5, GJDifficulty::Hard,   "Airborne Robots.gdlvl", "airborne_robots.mp3", 104, 1138716,  5, { 225, 110, 15 }, SpinOffGame::Meltdown },
+    { 1005, 97485550, "Nock Em",         6, GJDifficulty::Hard,   "Nock Em.gdlvl",         "nock_em.mp3",         105, 782870,   6, { 15, 95, 200 }, SpinOffGame::SubZero  },
+    { 1006, 77243258, "Power Trip",      8, GJDifficulty::Harder, "Power Trip.gdlvl",      "power_trip.mp3",      106, 780702,   8, { 45, 50, 185 }, SpinOffGame::SubZero  }
 };
 
 static int s_lastPlayedLevelID = 0;
 static bool s_runCoinsCollected[4] = { false, false, false, false };
-static std::unordered_map<int, std::string> s_levelStringCache;
-static std::unordered_map<int, int> s_levelSongIDCache;
-static std::unordered_set<int> s_downloadsInProgress;
+static std::unordered_map<int, std::string> s_levelCache;
+static std::unordered_map<int, int> s_songIDCache;
+static std::unordered_map<int, bool> s_fetchingLevel;
+static std::unordered_map<int, async::TaskHolder<web::WebResponse>> s_activeTasks;
 
 const SubDownLevelInfo* getSubDownInfoByID(int id) {
     for (const auto& info : SUBDOWN_LEVELS) {
@@ -57,207 +60,32 @@ const SubDownLevelInfo* getSubDownInfoByID(int id) {
     return nullptr;
 }
 
+const SubDownLevelInfo* getSubDownInfoByTrack(int trackID) {
+    for (const auto& info : SUBDOWN_LEVELS) {
+        if (info.audioTrackID == trackID) return &info;
+    }
+    return nullptr;
+}
+
 int getResolvedSongID(const SubDownLevelInfo& info) {
-    auto it = s_levelSongIDCache.find(info.levelID);
-    if (it != s_levelSongIDCache.end() && it->second > 0) {
+    auto it = s_songIDCache.find(info.levelID);
+    if (it != s_songIDCache.end() && it->second > 0) {
         return it->second;
     }
-
-    auto songFile = Mod::get()->getSaveDir() / "levels" / fmt::format("{}_song.txt", info.levelID);
-    if (songFile.exists()) {
-        if (auto res = geode::utils::file::readString(songFile)) {
-            if (auto parsed = geode::utils::numFromString<int>(res.unwrap())) {
-                int sid = parsed.unwrap();
-                if (sid > 0) {
-                    s_levelSongIDCache[info.levelID] = sid;
-                    return sid;
-                }
-            }
-        }
+    int savedSong = Mod::get()->getSavedValue<int>(fmt::format("cached_song_{}", info.levelID), 0);
+    if (savedSong > 0) {
+        s_songIDCache[info.levelID] = savedSong;
+        return savedSong;
     }
     return info.defaultSongID;
 }
 
-std::optional<std::string> getLocalSongOverridePath(const SubDownLevelInfo& info, int activeSongID) {
-    // 1. Check mod's own save directory: .../geode/mods/ghman2621.subdown/songs/<file>.mp3
-    auto customSongPath = Mod::get()->getSaveDir() / "songs" / info.mp3File;
-    if (customSongPath.exists()) {
-        return customSongPath.string();
-    }
-
-    // 2. Check Jukebox's NONG directory (if user has Jukebox installed on Android/PC)
-    std::error_code ec;
-    auto saveStdPath = std::filesystem::path(Mod::get()->getSaveDir().string());
-    auto jukeboxDir = saveStdPath.parent_path() / "fleym.nongd" / "nongs";
-    if (std::filesystem::exists(jukeboxDir, ec) && !ec) {
-        auto jbByName = jukeboxDir / info.mp3File;
-        if (std::filesystem::exists(jbByName, ec) && !ec) return jbByName.string();
-
-        if (activeSongID > 0) {
-            auto jbByID = jukeboxDir / fmt::format("{}.mp3", activeSongID);
-            if (std::filesystem::exists(jbByID, ec) && !ec) return jbByID.string();
-        }
-        auto jbByDefaultID = jukeboxDir / fmt::format("{}.mp3", info.defaultSongID);
-        if (std::filesystem::exists(jbByDefaultID, ec) && !ec) return jbByDefaultID.string();
-    }
-
-    // 3. Check GD's standard downloaded song path
-    if (activeSongID > 0) {
-        if (auto* mdm = MusicDownloadManager::sharedState()) {
-            std::string gdSongPath = mdm->pathForSong(activeSongID);
-            if (!gdSongPath.empty()) {
-                if (std::filesystem::exists(std::filesystem::path(gdSongPath), ec) && !ec) {
-                    return gdSongPath;
-                }
-            }
-        }
-    }
-
-    return std::nullopt;
-}
-
-std::string normalizeLevelString(std::string levelData) {
-    size_t pos = 0;
-    while ((pos = levelData.find(",1329,", pos)) != std::string::npos) {
-        levelData.replace(pos, 6, ",142,");
-        pos += 5;
-    }
-    return levelData;
-}
-
-struct ParsedServerLevel {
-    std::string levelString;
-    int songID = 0;
-};
-
-ParsedServerLevel parseLevelFromServerResponse(const std::string& response) {
-    ParsedServerLevel result;
-    if (response.empty() || response == "-1") return result;
-
-    std::string firstLevel = response.substr(0, response.find('#'));
-    size_t pos = 0;
-    while (pos < firstLevel.size()) {
-        size_t sep1 = firstLevel.find(':', pos);
-        if (sep1 == std::string::npos) break;
-        std::string key = firstLevel.substr(pos, sep1 - pos);
-        size_t sep2 = firstLevel.find(':', sep1 + 1);
-        std::string val = (sep2 == std::string::npos)
-            ? firstLevel.substr(sep1 + 1)
-            : firstLevel.substr(sep1 + 1, sep2 - (sep1 + 1));
-
-        if (key == "4" && !val.empty()) {
-            result.levelString = normalizeLevelString(val);
-        } else if (key == "35" && !val.empty()) {
-            if (auto parsed = geode::utils::numFromString<int>(val)) {
-                result.songID = parsed.unwrap();
-            }
-        }
-
-        if (sep2 == std::string::npos) break;
-        pos = sep2 + 1;
-    }
-    return result;
-}
-
-std::string getCachedLevelString(int levelID) {
-    auto it = s_levelStringCache.find(levelID);
-    if (it != s_levelStringCache.end() && !it->second.empty()) {
-        return it->second;
-    }
-
-    auto cacheFile = Mod::get()->getSaveDir() / "levels" / fmt::format("{}.txt", levelID);
-    if (cacheFile.exists()) {
-        if (auto res = geode::utils::file::readString(cacheFile)) {
-            std::string data = normalizeLevelString(res.unwrap());
-            if (!data.empty()) {
-                s_levelStringCache[levelID] = data;
-                return data;
-            }
-        }
-    }
-    return "";
-}
-
-void saveCachedLevelData(int levelID, const std::string& levelString, int songID) {
-    if (levelString.empty()) return;
-    s_levelStringCache[levelID] = levelString;
-
-    auto levelsDir = Mod::get()->getSaveDir() / "levels";
-    std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(levelsDir.string()), ec);
-
-    auto cacheFile = levelsDir / fmt::format("{}.txt", levelID);
-    (void)geode::utils::file::writeString(cacheFile, levelString);
-
-    if (songID > 0) {
-        s_levelSongIDCache[levelID] = songID;
-        auto songFile = levelsDir / fmt::format("{}_song.txt", levelID);
-        (void)geode::utils::file::writeString(songFile, fmt::format("{}", songID));
-    }
-}
-
-void triggerSongDownloadIfMissing(int songID) {
+void triggerSongDownloadIfNeeded(int songID) {
     if (songID <= 0) return;
-    auto* mdm = MusicDownloadManager::sharedState();
-    if (!mdm) return;
-    if (!mdm->isSongDownloaded(songID)) {
-        mdm->downloadSong(songID);
-    }
-}
-
-void prefetchSubDownLevel(const SubDownLevelInfo& info, bool notifyUser) {
-    int resolvedSong = getResolvedSongID(info);
-    triggerSongDownloadIfMissing(resolvedSong);
-
-    if (!getCachedLevelString(info.levelID).empty()) return;
-    if (s_downloadsInProgress.count(info.levelID)) return;
-
-    s_downloadsInProgress.insert(info.levelID);
-    int localID = info.levelID;
-    int onlineID = info.onlineSourceID;
-    std::string levelName = info.name;
-
-    if (notifyUser) {
-        Notification::create(fmt::format("Downloading {}...", levelName), NotificationIcon::Loading)->show();
-    }
-
-    web::WebRequest req;
-    req.userAgent("");
-    req.bodyString(fmt::format("secret=Wmfd2893gb7&levelID={}", onlineID));
-
-    async::spawn(
-        req.post("http://www.boomlings.com/database/downloadGJLevel22.php"),
-        [localID, levelName, notifyUser](web::WebResponse res) {
-            s_downloadsInProgress.erase(localID);
-            if (!res.ok()) {
-                if (notifyUser) {
-                    Notification::create(fmt::format("Failed to download {}", levelName), NotificationIcon::Error)->show();
-                }
-                return;
-            }
-
-            auto textRes = res.string();
-            if (!textRes) return;
-
-            auto parsed = parseLevelFromServerResponse(textRes.unwrap());
-            if (!parsed.levelString.empty()) {
-                saveCachedLevelData(localID, parsed.levelString, parsed.songID);
-                if (parsed.songID > 0) {
-                    triggerSongDownloadIfMissing(parsed.songID);
-                }
-                if (notifyUser) {
-                    Notification::create(fmt::format("{} ready to play!", levelName), NotificationIcon::Success)->show();
-                }
-            } else if (notifyUser) {
-                Notification::create(fmt::format("Could not parse {}", levelName), NotificationIcon::Error)->show();
-            }
+    if (auto* mdm = MusicDownloadManager::sharedState()) {
+        if (!mdm->isSongDownloaded(songID)) {
+            mdm->downloadSong(songID);
         }
-    );
-}
-
-void prefetchAllMissingLevels() {
-    for (const auto& info : SUBDOWN_LEVELS) {
-        prefetchSubDownLevel(info, false);
     }
 }
 
@@ -291,68 +119,234 @@ int getTotalCollectedSubDownCoins() {
     return total;
 }
 
-CCNode* createMeltdownFlameBadge() {
-    auto container = CCNode::create();
-    container->setContentSize({ 26.f, 26.f });
-
-    auto draw = CCDrawNode::create();
-    draw->setPosition({ 13.f, 13.f });
-
-    draw->drawDot({ 0.f, 0.f }, 12.f, { 0.12f, 0.04f, 0.02f, 0.85f });
-
-    CCPoint outerFlame[] = {
-        {  0.f,  10.f },
-        {  6.f,   2.f },
-        {  7.f,  -4.f },
-        {  3.f,  -9.f },
-        { -3.f,  -9.f },
-        { -7.f,  -4.f },
-        { -6.f,   2.f }
-    };
-    draw->drawPolygon(outerFlame, 7, { 1.0f, 0.35f, 0.05f, 1.0f }, 0.8f, { 1.0f, 0.75f, 0.1f, 1.0f });
-
-    CCPoint innerFlame[] = {
-        {  0.f,  5.f },
-        {  3.5f, -1.f },
-        {  2.f, -6.5f },
-        { -2.f, -6.5f },
-        { -3.5f, -1.f }
-    };
-    draw->drawPolygon(innerFlame, 5, { 1.0f, 0.92f, 0.25f, 1.0f }, 0.f, { 0.f, 0.f, 0.f, 0.f });
-
-    container->addChild(draw);
-    return container;
+std::string convertCoinsToSecret(std::string levelData) {
+    size_t pos = 0;
+    while ((pos = levelData.find(",1329,", pos)) != std::string::npos) {
+        levelData.replace(pos, 6, ",142,");
+        pos += 5;
+    }
+    return levelData;
 }
 
-CCNode* createSubZeroSnowflakeBadge() {
-    auto container = CCNode::create();
-    container->setContentSize({ 26.f, 26.f });
+std::string decompressGzip(const std::vector<uint8_t>& compressed) {
+    if (compressed.empty()) return "";
+    z_stream strm{};
+    strm.next_in = const_cast<Bytef*>(compressed.data());
+    strm.avail_in = static_cast<uInt>(compressed.size());
 
-    auto draw = CCDrawNode::create();
-    draw->setPosition({ 13.f, 13.f });
+    if (inflateInit2(&strm, 47) != Z_OK) return "";
 
-    draw->drawDot({ 0.f, 0.f }, 12.f, { 0.02f, 0.10f, 0.22f, 0.85f });
+    std::string out;
+    char buffer[65536];
+    int ret;
+    do {
+        strm.next_out = reinterpret_cast<Bytef*>(buffer);
+        strm.avail_out = sizeof(buffer);
+        ret = inflate(&strm, Z_NO_FLUSH);
+        if (ret == Z_STREAM_ERROR || ret == Z_DATA_ERROR || ret == Z_MEM_ERROR) {
+            inflateEnd(&strm);
+            return "";
+        }
+        out.append(buffer, sizeof(buffer) - strm.avail_out);
+    } while (ret != Z_STREAM_END);
 
-    ccColor4F iceCyan = { 0.45f, 0.92f, 1.0f, 1.0f };
-    ccColor4F whiteCore = { 0.92f, 0.98f, 1.0f, 1.0f };
+    inflateEnd(&strm);
+    return out;
+}
 
-    const float r = 9.0f;
-    const float dx = r * 0.866f;
-    const float dy = r * 0.5f;
+std::string extractK4FromXml(const std::string& xml) {
+    size_t k4Pos = xml.find("<k>k4</k>");
+    if (k4Pos == std::string::npos) return "";
+    size_t sStart = xml.find("<s>", k4Pos);
+    size_t sEnd = xml.find("</s>", sStart);
+    if (sStart == std::string::npos || sEnd == std::string::npos) return "";
+    return convertCoinsToSecret(xml.substr(sStart + 3, sEnd - (sStart + 3)));
+}
 
-    draw->drawSegment({ 0.f, -r }, { 0.f, r }, 1.3f, iceCyan);
-    draw->drawSegment({ -dx, -dy }, { dx, dy }, 1.3f, iceCyan);
-    draw->drawSegment({ -dx, dy }, { dx, -dy }, 1.3f, iceCyan);
+// Optional: reads from user's local mod save directory if they placed .gdlvl files there
+std::string loadLocalSaveGdlvl(const std::string& filename) {
+    auto path = Mod::get()->getSaveDir() / filename;
+    auto readRes = geode::utils::file::readBinary(path);
+    if (!readRes) return "";
 
-    draw->drawSegment({ 0.f, 5.5f }, { -2.5f, 7.5f }, 1.0f, whiteCore);
-    draw->drawSegment({ 0.f, 5.5f }, {  2.5f, 7.5f }, 1.0f, whiteCore);
-    draw->drawSegment({ 0.f, -5.5f }, { -2.5f, -7.5f }, 1.0f, whiteCore);
-    draw->drawSegment({ 0.f, -5.5f }, {  2.5f, -7.5f }, 1.0f, whiteCore);
+    const auto& bytes = readRes.unwrap();
+    if (bytes.empty()) return "";
 
-    draw->drawDot({ 0.f, 0.f }, 2.2f, whiteCore);
+    std::string xml = decompressGzip(bytes);
+    if (!xml.empty()) {
+        std::string k4 = extractK4FromXml(xml);
+        if (!k4.empty()) return k4;
+    }
 
-    container->addChild(draw);
-    return container;
+    std::string rawText(bytes.begin(), bytes.end());
+    if (rawText.find("<k>k4</k>") != std::string::npos) {
+        std::string k4 = extractK4FromXml(rawText);
+        if (!k4.empty()) return k4;
+    }
+
+    while (!rawText.empty() && (
+        rawText.back() == '\n' || rawText.back() == '\r' ||
+        rawText.back() == ' '   || rawText.back() == '='
+    )) {
+        rawText.pop_back();
+    }
+
+    for (char& ch : rawText) {
+        if (ch == '+') ch = '-';
+        else if (ch == '/') ch = '_';
+    }
+
+    if (auto decoded = base64::decode(rawText, base64::Base64Variant::Url)) {
+        std::string unzipped = decompressGzip(decoded.unwrap());
+        std::string k4 = extractK4FromXml(unzipped);
+        if (!k4.empty()) return k4;
+    }
+    return "";
+}
+
+// Downloads and caches the replica level data and official song ID from Boomlings servers
+void fetchLevelFromServer(const SubDownLevelInfo& info, bool notifyUser) {
+    int resolvedSong = getResolvedSongID(info);
+    triggerSongDownloadIfNeeded(resolvedSong);
+
+    if (s_fetchingLevel[info.levelID]) return;
+    s_fetchingLevel[info.levelID] = true;
+
+    if (notifyUser) {
+        Notification::create(fmt::format("Downloading {}...", info.name), NotificationIcon::Loading)->show();
+    }
+
+    std::string body = fmt::format(
+        "secret=Wmfd2893gb7&levelID={}",
+        info.onlineReplicaID
+    );
+
+    auto req = web::WebRequest();
+    req.userAgent("");
+    req.bodyString(body);
+    req.header("Content-Type", "application/x-www-form-urlencoded");
+
+    int lvlID = info.levelID;
+    std::string lvlName = info.name;
+
+    s_activeTasks[lvlID].spawn(
+        req.post("https://www.boomlings.com/database/downloadGJLevel22.php"),
+        [lvlID, lvlName, notifyUser](web::WebResponse res) {
+            s_fetchingLevel[lvlID] = false;
+            if (!res.ok()) {
+                log::warn("SubDown: Failed to fetch {} from server (HTTP {})", lvlName, res.code());
+                if (notifyUser) {
+                    Notification::create(fmt::format("Failed to download {}", lvlName), NotificationIcon::Error)->show();
+                }
+                return;
+            }
+            auto text = res.string().unwrapOr("");
+            if (text.empty() || text == "-1") return;
+
+            std::string firstLevel = text.substr(0, text.find('#'));
+            std::vector<std::string> parts;
+            size_t start = 0, end = 0;
+            while ((end = firstLevel.find(':', start)) != std::string::npos) {
+                parts.push_back(firstLevel.substr(start, end - start));
+                start = end + 1;
+            }
+            parts.push_back(firstLevel.substr(start));
+
+            bool parsedLevel = false;
+            for (size_t i = 0; i + 1 < parts.size(); i += 2) {
+                if (parts[i] == "4" && !parts[i + 1].empty()) {
+                    std::string converted = convertCoinsToSecret(parts[i + 1]);
+                    s_levelCache[lvlID] = converted;
+                    Mod::get()->setSavedValue(fmt::format("cached_lvl_{}", lvlID), converted);
+                    parsedLevel = true;
+                } else if (parts[i] == "35" && !parts[i + 1].empty()) {
+                    if (auto parsedSong = geode::utils::numFromString<int>(parts[i + 1])) {
+                        int sid = parsedSong.unwrap();
+                        if (sid > 0) {
+                            s_songIDCache[lvlID] = sid;
+                            Mod::get()->setSavedValue(fmt::format("cached_song_{}", lvlID), sid);
+                            triggerSongDownloadIfNeeded(sid);
+                        }
+                    }
+                }
+            }
+
+            if (parsedLevel) {
+                log::info("SubDown: Cached {} from Boomlings servers", lvlName);
+                if (notifyUser) {
+                    Notification::create(fmt::format("{} ready to play!", lvlName), NotificationIcon::Success)->show();
+                }
+            }
+        }
+    );
+}
+
+std::string getLevelString(int levelID, bool notifyIfFetching = false) {
+    if (!s_levelCache[levelID].empty()) {
+        return s_levelCache[levelID];
+    }
+
+    auto mod = Mod::get();
+    std::string saved = mod->getSavedValue<std::string>(fmt::format("cached_lvl_{}", levelID), "");
+    if (!saved.empty()) {
+        s_levelCache[levelID] = saved;
+        return saved;
+    }
+
+    if (auto* info = getSubDownInfoByID(levelID)) {
+        std::string localFile = loadLocalSaveGdlvl(info->gdlvlFile);
+        if (!localFile.empty()) {
+            s_levelCache[levelID] = localFile;
+            mod->setSavedValue(fmt::format("cached_lvl_{}", levelID), localFile);
+            return localFile;
+        }
+        fetchLevelFromServer(*info, notifyIfFetching);
+    }
+    return "";
+}
+
+// Finds audio in Mod Save Dir, Geode Custom Songs folder, Jukebox (fleym.nongd), or GD MusicDownloadManager
+std::string resolveAudioPath(const SubDownLevelInfo& info) {
+    int activeSongID = getResolvedSongID(info);
+
+    auto saveAudio = Mod::get()->getSaveDir() / info.mp3File;
+    if (saveAudio.exists()) {
+        return saveAudio.string();
+    }
+
+    auto saveSongsSubdir = Mod::get()->getSaveDir() / "songs" / info.mp3File;
+    if (saveSongsSubdir.exists()) {
+        return saveSongsSubdir.string();
+    }
+
+    auto customSong = dirs::getSaveDir() / fmt::format("{}.mp3", activeSongID);
+    if (customSong.exists()) {
+        return customSong.string();
+    }
+
+    // Jukebox's actual mod ID is fleym.nongd
+    auto jukeboxDir = dirs::getGeodeDir() / "save" / "fleym.nongd" / "nongs";
+    auto jukeboxSongByID = jukeboxDir / fmt::format("{}.mp3", activeSongID);
+    if (jukeboxSongByID.exists()) {
+        return jukeboxSongByID.string();
+    }
+
+    auto jukeboxSongByName = jukeboxDir / info.mp3File;
+    if (jukeboxSongByName.exists()) {
+        return jukeboxSongByName.string();
+    }
+
+    if (auto* mdm = MusicDownloadManager::sharedState()) {
+        std::string gdSongPath = mdm->pathForSong(activeSongID);
+        if (!gdSongPath.empty()) {
+            std::error_code ec;
+            if (std::filesystem::exists(std::filesystem::path(gdSongPath), ec) && !ec) {
+                return gdSongPath;
+            }
+        }
+    }
+
+    return "";
 }
 
 class $modify(SubDownStatsManager, GameStatsManager) {
@@ -372,6 +366,36 @@ class $modify(SubDownStatsManager, GameStatsManager) {
             return val + getTotalCollectedSubDownCoins();
         }
         return val;
+    }
+};
+
+class $modify(SubDownLevelTools, LevelTools) {
+    static std::string getAudioFileName(int trackID) {
+        if (auto* info = getSubDownInfoByTrack(trackID)) {
+            std::string resolved = resolveAudioPath(*info);
+            if (!resolved.empty()) return resolved;
+        }
+        return LevelTools::getAudioFileName(trackID);
+    }
+
+    static std::string getAudioTitle(int trackID) {
+        if (auto* info = getSubDownInfoByTrack(trackID)) {
+            return info->name;
+        }
+        return LevelTools::getAudioTitle(trackID);
+    }
+
+    static std::string nameForArtist(int artistID) {
+        if (artistID == 101 || artistID == 102 || artistID == 104) return "F-777";
+        if (artistID == 103) return "MDK";
+        if (artistID == 105) return "Bossfight";
+        if (artistID == 106) return "Boom Kitty";
+        return LevelTools::nameForArtist(artistID);
+    }
+
+    static int artistForAudio(int trackID) {
+        if (trackID >= 101 && trackID <= 106) return trackID;
+        return LevelTools::artistForAudio(trackID);
     }
 };
 
@@ -403,7 +427,7 @@ class $modify(SubDownLevelManager, GameLevelManager) {
             }
 
             if (!dontGetLevelString) {
-                level->m_levelString = getCachedLevelString(levelID);
+                level->m_levelString = getLevelString(levelID, false);
             }
             return level;
         }
@@ -426,26 +450,29 @@ class $modify(SubDownLevelPage, LevelPage) {
 
         int resolvedSong = getResolvedSongID(*info);
         level->m_songID = resolvedSong;
-        triggerSongDownloadIfMissing(resolvedSong);
+        triggerSongDownloadIfNeeded(resolvedSong);
 
         if (level->m_levelString.empty()) {
-            std::string cached = getCachedLevelString(id);
-            if (!cached.empty()) {
-                level->m_levelString = cached;
-            } else {
-                prefetchSubDownLevel(*info, false);
-            }
+            level->m_levelString = getLevelString(id, false);
         }
 
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        CCNode* badge = (info->game == SpinOffGame::Meltdown)
-            ? createMeltdownFlameBadge()
-            : createSubZeroSnowflakeBadge();
+        std::string spriteName = (info->game == SpinOffGame::Meltdown)
+            ? "meltdown_badge.png"_spr
+            : "subzero_badge.png"_spr;
 
-        badge->setID("subdown-badge"_spr);
-        badge->setAnchorPoint({ 0.5f, 0.5f });
-        badge->setPosition({ winSize.width / 2.f + 150.f, winSize.height / 2.f + 68.f });
-        this->addChild(badge, 10);
+        auto sprite = CCSprite::create(spriteName.c_str());
+        if (!sprite) return;
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        float maxDim = std::max(sprite->getContentSize().width, sprite->getContentSize().height);
+        if (maxDim > 0.f) {
+            sprite->setScale(26.f / maxDim);
+        }
+
+        sprite->setID("subdown-badge"_spr);
+        sprite->setAnchorPoint({ 0.5f, 0.5f });
+        sprite->setPosition({ winSize.width / 2.f + 150.f, winSize.height / 2.f + 68.f });
+        this->addChild(sprite, 10);
     }
 
     void onPlay(CCObject* sender) {
@@ -454,14 +481,13 @@ class $modify(SubDownLevelPage, LevelPage) {
             if (auto* info = getSubDownInfoByID(id)) {
                 int resolvedSong = getResolvedSongID(*info);
                 m_level->m_songID = resolvedSong;
-                triggerSongDownloadIfMissing(resolvedSong);
+                triggerSongDownloadIfNeeded(resolvedSong);
 
                 if (m_level->m_levelString.empty()) {
-                    std::string cached = getCachedLevelString(id);
-                    if (!cached.empty()) {
-                        m_level->m_levelString = cached;
+                    std::string lvlStr = getLevelString(id, true);
+                    if (!lvlStr.empty()) {
+                        m_level->m_levelString = lvlStr;
                     } else {
-                        prefetchSubDownLevel(*info, true);
                         return;
                     }
                 }
@@ -476,8 +502,6 @@ class $modify(SubDownLevelSelect, LevelSelectLayer) {
         if (!LevelSelectLayer::init(page)) return false;
 
         if (!m_scrollLayer || !m_scrollLayer->m_dynamicObjects) return true;
-
-        prefetchAllMissingLevels();
 
         auto* glm = GameLevelManager::sharedState();
         auto* list = m_scrollLayer->m_dynamicObjects;
@@ -565,7 +589,7 @@ class $modify(SubDownPlayLayer, PlayLayer) {
             if (auto* info = getSubDownInfoByID(id)) {
                 level->m_songID = getResolvedSongID(*info);
                 if (level->m_levelString.empty()) {
-                    level->m_levelString = getCachedLevelString(id);
+                    level->m_levelString = getLevelString(id, false);
                 }
             }
         }
@@ -597,14 +621,14 @@ class $modify(SubDownPlayLayer, PlayLayer) {
             if (auto* info = getSubDownInfoByID(id)) {
                 bool practiceSync = Mod::get()->getSettingValue<bool>("practice-music-sync");
                 if (!m_isPracticeMode || practiceSync) {
-                    int activeSongID = getResolvedSongID(*info);
-                    if (auto localPath = getLocalSongOverridePath(*info, activeSongID)) {
+                    std::string resolved = resolveAudioPath(*info);
+                    if (!resolved.empty()) {
                         auto* fmod = FMODAudioEngine::sharedEngine();
                         fmod->stopAllMusic(true);
-                        fmod->playMusic(*localPath, false, 0.0f, 0);
+                        fmod->playMusic(resolved, false, 0.0f, 0);
                         return;
                     }
-                    triggerSongDownloadIfMissing(activeSongID);
+                    triggerSongDownloadIfNeeded(getResolvedSongID(*info));
                 }
             }
         }
@@ -618,11 +642,11 @@ class $modify(SubDownPlayLayer, PlayLayer) {
         if (auto* info = getSubDownInfoByID(id)) {
             bool practiceSync = Mod::get()->getSettingValue<bool>("practice-music-sync");
             if (practice && practiceSync) {
-                int activeSongID = getResolvedSongID(*info);
-                if (auto localPath = getLocalSongOverridePath(*info, activeSongID)) {
+                std::string resolved = resolveAudioPath(*info);
+                if (!resolved.empty()) {
                     auto* fmod = FMODAudioEngine::sharedEngine();
                     fmod->stopAllMusic(true);
-                    fmod->playMusic(*localPath, false, 0.0f, 0);
+                    fmod->playMusic(resolved, false, 0.0f, 0);
                 }
             }
         }
